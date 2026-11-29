@@ -10,7 +10,7 @@
 
 A nimble backtesting and statistics library for options strategies.
 
-Optopsy is a Python backtesting engine that lets you go from *"How do 45-DTE iron condors on SPX perform with a 50% profit target and 2x stop loss vs holding to expiration?"* to detailed performance statistics in seconds, not spreadsheets.
+Test the trade before the trade tests you. Optopsy runs your option strategies through a full simulator, with exit rules, costs, and Sharpe and CVaR. Pick from 38 built-in strategies, set strikes by delta, and filter entries with 80+ technical indicators.
 
 [Full Documentation](https://goldspanlabs.github.io/optopsy/) | [API Reference](https://goldspanlabs.github.io/optopsy/api-reference/) | [Examples](https://goldspanlabs.github.io/optopsy/examples/)
 
