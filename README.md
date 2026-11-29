@@ -10,7 +10,7 @@
 
 A nimble backtesting and statistics library for options strategies.
 
-Test the trade before the trade tests you. Optopsy runs your option strategies through a full simulator, with exit rules, costs, and Sharpe and CVaR. Pick from 38 built-in strategies, set strikes by delta, and filter entries with 80+ technical indicators.
+Test the trade before the trade tests you. Optopsy runs your option strategies through a full simulator, with exit rules, costs, and Sharpe and CVaR. Pick from 40 built-in strategies, set strikes by delta, and filter entries with 80+ technical indicators.
 
 [Full Documentation](https://goldspanlabs.github.io/optopsy/) | [API Reference](https://goldspanlabs.github.io/optopsy/api-reference/) | [Examples](https://goldspanlabs.github.io/optopsy/examples/)
 
