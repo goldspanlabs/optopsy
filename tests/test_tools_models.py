@@ -691,3 +691,12 @@ class TestGetToolSchemas:
             params = func["parameters"]
             assert params["type"] == "object"
             assert "properties" in params
+
+
+def test_ui_delta_uses_domain_validation():
+    from optopsy.types import TargetRange
+    from optopsy.ui.tools._models import DeltaTarget, RunStrategyArgs
+
+    assert DeltaTarget is TargetRange
+    arguments = RunStrategyArgs(strategy_name="short_puts")
+    assert "leg1_delta" not in arguments.model_dump(exclude_none=True)

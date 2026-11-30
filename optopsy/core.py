@@ -235,7 +235,15 @@ def _normalize_input_data(data: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
-def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
+def _process_strategy(
+    data: pd.DataFrame,
+    *,
+    params: dict[str, Any],
+    leg_def: List[Tuple],
+    internal_cols: List[str],
+    join_on: Optional[List[str]] = None,
+    rules: Optional[Callable] = None,
+) -> pd.DataFrame:
     """
     Main entry point for processing option strategies.
 
@@ -244,13 +252,16 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
 
     Args:
         data: DataFrame containing raw option chain data
-        **context: Dictionary containing strategy parameters, leg definitions,
-                   and formatting options
+        params: Strategy parameters validated at this boundary.
+        leg_def: Leg definitions.
+        internal_cols: Output columns.
+        join_on: Columns used to match legs.
+        rules: Optional strike constraints.
 
     Returns:
         DataFrame with processed strategy results
     """
-    params = _run_checks(context["params"], data)
+    params = _run_checks(params, data)
 
     # Normalize date columns once at the root so all downstream merges
     # (signal filtering, entry/exit matching) work regardless of source.
@@ -258,7 +269,6 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
     # integer overflow (e.g. uint8 bid/ask) or pd.NA arithmetic failures.
     data = _normalize_input_data(data)
 
-    leg_def = context["leg_def"]
     leg_deltas = [params.get(f"leg{i}_delta") for i in range(1, 5)]
 
     # Validate that each leg has a delta target
@@ -268,9 +278,6 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
             f"Expected {len(leg_def)} leg*_delta parameters for "
             f"{len(leg_def)}-leg strategy, got {len(active_deltas)}"
         )
-
-    # Build join_on from context
-    join_on = context.get("join_on")
 
     # For multi-leg strategies with exit_dte_tolerance > 0, retain all eligible
     # exit candidates across legs so _merge_legs can match on a common exit date
@@ -383,7 +390,7 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
             partials,
             leg_def,
             join_on,
-            context.get("rules"),
+            rules,
             params["slippage"],
             params["fill_ratio"],
             params["reference_volume"],
@@ -433,7 +440,7 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
 
     # Compute interval bin columns once on the final result only when required
     # (skips pd.cut() overhead completely for raw=True / simulate() when unused).
-    need_dte_range = (not params["raw"]) or ("dte_range" in context["internal_cols"])
+    need_dte_range = (not params["raw"]) or ("dte_range" in internal_cols)
     if need_dte_range and "dte_range" not in result.columns:
         result = _cut_options_by_dte(
             result, params["dte_interval"], params["max_entry_dte"]
@@ -457,12 +464,21 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
     return _format_output(
         result,
         params,
-        context["internal_cols"],
+        internal_cols,
         external_cols,
     )
 
 
-def _process_calendar_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
+def _process_calendar_strategy(
+    data: pd.DataFrame,
+    *,
+    params: dict[str, Any],
+    leg_def: List[Tuple],
+    internal_cols: List[str],
+    external_cols: List[str],
+    same_strike: bool = True,
+    rules: Optional[Callable] = None,
+) -> pd.DataFrame:
     """
     Process calendar/diagonal spread strategies with different expirations.
 
@@ -471,18 +487,17 @@ def _process_calendar_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFra
 
     Args:
         data: DataFrame containing raw option chain data
-        **context: Dictionary containing strategy parameters, leg definitions, and formatting options
+        params: Calendar strategy parameters.
+        leg_def: Leg definitions.
+        internal_cols: Raw output columns.
+        external_cols: Grouping columns.
+        same_strike: Whether legs share a strike.
+        rules: Optional constraints.
 
     Returns:
         DataFrame with processed calendar/diagonal strategy results
     """
-    params = _run_calendar_checks(context["params"], data)
-
-    leg_def = context["leg_def"]
-    same_strike = context.get("same_strike", True)
-    rules = context.get("rules")
-    internal_cols = context["internal_cols"]
-    external_cols = context["external_cols"]
+    params = _run_calendar_checks(params, data)
 
     # Extract per-leg delta targets
     leg1_delta = params.get("leg1_delta")

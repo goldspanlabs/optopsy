@@ -13,7 +13,9 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
+
+from optopsy.types import TargetRange
 
 from ._schemas import SIGNAL_NAMES, STRATEGY_NAMES
 
@@ -104,37 +106,8 @@ class CombineMode(str, Enum):
 # ---------------------------------------------------------------------------
 
 
-class DeltaTarget(BaseModel):
-    """Per-leg delta target with min/max range. All values are in the (0, 1] range."""
-
-    model_config = {"extra": "forbid"}
-
-    target: float = Field(
-        ...,
-        gt=0,
-        le=1,
-        description="Target absolute delta in the (0, 1] range (e.g. 0.30)",
-    )
-    min: float = Field(
-        ...,
-        gt=0,
-        le=1,
-        description="Minimum absolute delta in the (0, 1] range (e.g. 0.20)",
-    )
-    max: float = Field(
-        ...,
-        gt=0,
-        le=1,
-        description="Maximum absolute delta in the (0, 1] range (e.g. 0.40)",
-    )
-
-    @model_validator(mode="after")
-    def _check_range_order(self) -> DeltaTarget:
-        if self.min > self.target:
-            raise ValueError(f"min ({self.min}) must be <= target ({self.target})")
-        if self.target > self.max:
-            raise ValueError(f"target ({self.target}) must be <= max ({self.max})")
-        return self
+# Compatibility name; validation belongs to the shared domain value object.
+DeltaTarget = TargetRange
 
 
 class StrategyParamsMixin(BaseModel):
