@@ -144,6 +144,25 @@ The simulator works with all 40 strategies. It selects one trade per entry date,
 | **Calendar Spreads** | `long_call_calendar`, `short_call_calendar`, `long_put_calendar`, `short_put_calendar` |
 | **Diagonal Spreads** | `long_call_diagonal`, `short_call_diagonal`, `long_put_diagonal`, `short_put_diagonal` |
 
+## Performance
+
+Optopsy's strategy engine, early-exit scanner, and trade simulator are vectorized with Pandas and NumPy, processing **1.3M–2.9M option rows/sec** across all 40 strategies with linear `O(N)` scaling and low memory overhead (~1.6×–2.1× input DataFrame size).
+
+Benchmarked on synthetic multi-year option chains (500 trading days × 10 expirations × 100 strikes × calls/puts per symbol, Python 3.12, 2 vCPU):
+
+| Workload | 100k rows (1 sym) | 500k rows (1 sym) | 1M rows (2 sym) | 3M rows (3 sym) |
+|---|---:|---:|---:|---:|
+| `short_puts` (1-leg, raw) | 61 ms | 187 ms | 351 ms | 1.23 s |
+| `long_call_spread` (2-leg, raw) | 83 ms | 225 ms | 411 ms | 1.14 s |
+| `long_call_calendar` (cross-exp, raw) | 86 ms | 245 ms | 453 ms | 1.26 s |
+| `iron_condor` (4-leg, raw) | 154 ms | 416 ms | 863 ms | 2.37 s |
+| `iron_condor` (4-leg, grouped stats) | 197 ms | 443 ms | 761 ms | 2.07 s |
+| `iron_condor` + early exits (`stop_loss`/`take_profit`) | 257 ms | 568 ms | 966 ms | 2.74 s |
+| `simulate(iron_condor)` (full equity curve & risk metrics) | 200 ms | 435 ms | 754 ms | 2.46 s |
+| `signal_dates(iv_rank_above)` | 72 ms | 269 ms | 497 ms | 1.48 s |
+
+Peak RSS stays around **361 MB** across a full 40-strategy sweep on 1M rows (175 MB DataFrame) and **817 MB** through 3M rows (525 MB DataFrame).
+
 ## Documentation
 
 - [Getting Started](https://goldspanlabs.github.io/optopsy/getting-started/) - Installation and first backtest
