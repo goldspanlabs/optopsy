@@ -104,11 +104,6 @@ _MULTI_LEG_COST_COLS = {"total_entry_cost", "total_exit_proceeds"}
 # Calendar/diagonal strategies have per-leg expirations
 _CALENDAR_MARKER = "expiration_leg1"
 
-# Single-leg short strategies — raw output has unsigned option prices (same as
-# long), so we negate entry/exit during normalisation to convert to signed cash
-# flows: negative entry_cost = credit received, negative exit_proceeds = paid.
-_SHORT_SINGLE_LEG = frozenset({"short_calls", "short_puts", "cash_secured_put"})
-
 
 def _is_single_leg(columns: pd.Index) -> bool:
     return _SINGLE_LEG_COLS.issubset(columns) and "total_entry_cost" not in columns
@@ -882,14 +877,6 @@ def _build_trade_log(
     return trade_log
 
 
-def _unwrap_strategy_name(strategy: Callable[..., Any]) -> str:
-    """Resolve the underlying strategy function name, unwrapping functools.partial."""
-    fn: Any = strategy
-    while isinstance(fn, partial):
-        fn = fn.func
-    return getattr(fn, "__name__", "")
-
-
 def _extract_partial_kwarg(strategy: Callable[..., Any], key: str) -> tuple[bool, Any]:
     """Return ``(True, value)`` if *key* is bound in a ``functools.partial`` chain."""
     fn: Any = strategy
@@ -1015,8 +1002,10 @@ def simulate(
         )
 
     # Detect short single-leg strategies so normalisation can negate prices
-    strategy_name = _unwrap_strategy_name(strategy)
-    is_short_single = strategy_name in _SHORT_SINGLE_LEG
+    from .strategy_specs import resolve_strategy_spec
+
+    spec = resolve_strategy_spec(strategy)
+    is_short_single = spec.unsigned_short if spec is not None else False
 
     # Normalise to uniform schema; calendar/diagonal strategies default to
     # exit_dte=7 in CalendarStrategyParams (vs 0 for standard strategies).

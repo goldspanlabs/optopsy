@@ -11,9 +11,9 @@ This module is the single source of truth for:
 import logging
 from typing import Any
 
-import optopsy as op
 import optopsy.signals as _signals
 from optopsy.plugins import get_plugin_signals, get_plugin_strategies, get_plugin_tools
+from optopsy.strategy_specs import get_strategy_specs
 
 from ..providers import get_all_provider_tool_schemas
 
@@ -27,190 +27,8 @@ CALENDAR_EXTRA_PARAMS = frozenset(
 
 # Maps strategy name -> (function, description, is_calendar)
 STRATEGIES = {
-    "long_calls": (op.long_calls, "Buy calls — bullish directional bet", False),
-    "long_puts": (op.long_puts, "Buy puts — bearish directional bet", False),
-    "short_calls": (op.short_calls, "Sell calls — bearish/neutral income", False),
-    "short_puts": (op.short_puts, "Sell puts — bullish/neutral income", False),
-    "long_straddles": (
-        op.long_straddles,
-        "Buy call + put at same strike — bet on large move in either direction",
-        False,
-    ),
-    "short_straddles": (
-        op.short_straddles,
-        "Sell call + put at same strike — bet on low volatility",
-        False,
-    ),
-    "long_strangles": (
-        op.long_strangles,
-        "Buy call + put at different strikes — cheaper volatility bet",
-        False,
-    ),
-    "short_strangles": (
-        op.short_strangles,
-        "Sell call + put at different strikes — wider neutral income",
-        False,
-    ),
-    "long_call_spread": (
-        op.long_call_spread,
-        "Bull call spread — capped-risk bullish trade",
-        False,
-    ),
-    "short_call_spread": (
-        op.short_call_spread,
-        "Bear call spread — bearish credit spread",
-        False,
-    ),
-    "long_put_spread": (
-        op.long_put_spread,
-        "Bear put spread — capped-risk bearish trade",
-        False,
-    ),
-    "short_put_spread": (
-        op.short_put_spread,
-        "Bull put spread — bullish credit spread",
-        False,
-    ),
-    "long_call_butterfly": (
-        op.long_call_butterfly,
-        "Long call butterfly — neutral, profits near middle strike",
-        False,
-    ),
-    "short_call_butterfly": (
-        op.short_call_butterfly,
-        "Short call butterfly — profits from large move",
-        False,
-    ),
-    "long_put_butterfly": (
-        op.long_put_butterfly,
-        "Long put butterfly — neutral, profits near middle strike",
-        False,
-    ),
-    "short_put_butterfly": (
-        op.short_put_butterfly,
-        "Short put butterfly — profits from large move",
-        False,
-    ),
-    "iron_condor": (
-        op.iron_condor,
-        "Iron condor — neutral income, profits when underlying stays in range",
-        False,
-    ),
-    "reverse_iron_condor": (
-        op.reverse_iron_condor,
-        "Reverse iron condor — profits from large move in either direction",
-        False,
-    ),
-    "iron_butterfly": (
-        op.iron_butterfly,
-        "Iron butterfly — neutral income, narrower range than iron condor",
-        False,
-    ),
-    "reverse_iron_butterfly": (
-        op.reverse_iron_butterfly,
-        "Reverse iron butterfly — profits from large move",
-        False,
-    ),
-    "covered_call": (
-        op.covered_call,
-        "Covered call — long stock + short call for income",
-        False,
-    ),
-    "protective_put": (
-        op.protective_put,
-        "Protective put — long stock + long put for downside protection",
-        False,
-    ),
-    "collar": (
-        op.collar,
-        "Collar — long stock + short OTM call + long OTM put for hedged income",
-        False,
-    ),
-    "cash_secured_put": (
-        op.cash_secured_put,
-        "Cash-secured put — sell put with cash reserve, bullish/neutral income",
-        False,
-    ),
-    "call_back_spread": (
-        op.call_back_spread,
-        "Call back spread — short 1 ITM call + long 2 OTM calls, bullish ratio",
-        False,
-    ),
-    "put_back_spread": (
-        op.put_back_spread,
-        "Put back spread — short 1 ITM put + long 2 OTM puts, bearish ratio",
-        False,
-    ),
-    "call_front_spread": (
-        op.call_front_spread,
-        "Call front spread — long 1 ITM call + short 2 OTM calls, neutral ratio",
-        False,
-    ),
-    "put_front_spread": (
-        op.put_front_spread,
-        "Put front spread — long 1 ITM put + short 2 OTM puts, neutral ratio",
-        False,
-    ),
-    "long_call_condor": (
-        op.long_call_condor,
-        "Long call condor — buy wings, sell body with all calls, neutral",
-        False,
-    ),
-    "short_call_condor": (
-        op.short_call_condor,
-        "Short call condor — sell wings, buy body with all calls, volatile",
-        False,
-    ),
-    "long_put_condor": (
-        op.long_put_condor,
-        "Long put condor — buy wings, sell body with all puts, neutral",
-        False,
-    ),
-    "short_put_condor": (
-        op.short_put_condor,
-        "Short put condor — sell wings, buy body with all puts, volatile",
-        False,
-    ),
-    "long_call_calendar": (
-        op.long_call_calendar,
-        "Long call calendar — short front-month, long back-month call at same strike",
-        True,
-    ),
-    "short_call_calendar": (
-        op.short_call_calendar,
-        "Short call calendar — long front-month, short back-month call at same strike",
-        True,
-    ),
-    "long_put_calendar": (
-        op.long_put_calendar,
-        "Long put calendar — short front-month, long back-month put at same strike",
-        True,
-    ),
-    "short_put_calendar": (
-        op.short_put_calendar,
-        "Short put calendar — long front-month, short back-month put at same strike",
-        True,
-    ),
-    "long_call_diagonal": (
-        op.long_call_diagonal,
-        "Long call diagonal — short front-month, long back-month call at different strikes",
-        True,
-    ),
-    "short_call_diagonal": (
-        op.short_call_diagonal,
-        "Short call diagonal — long front-month, short back-month call at different strikes",
-        True,
-    ),
-    "long_put_diagonal": (
-        op.long_put_diagonal,
-        "Long put diagonal — short front-month, long back-month put at different strikes",
-        True,
-    ),
-    "short_put_diagonal": (
-        op.short_put_diagonal,
-        "Short put diagonal — long front-month, short back-month put at different strikes",
-        True,
-    ),
+    spec.name: (spec.function, spec.description, spec.is_calendar)
+    for spec in get_strategy_specs()
 }
 
 # ---------------------------------------------------------------------------
@@ -659,48 +477,7 @@ _VOLUME_SIGNALS = frozenset(
 
 # Maps strategy name -> required option_type for data fetching.
 # "call"/"put" means only that type is needed; None means both are needed.
-STRATEGY_OPTION_TYPE: dict[str, str | None] = {
-    "long_calls": "call",
-    "short_calls": "call",
-    "long_call_spread": "call",
-    "short_call_spread": "call",
-    "long_call_butterfly": "call",
-    "short_call_butterfly": "call",
-    "long_call_calendar": "call",
-    "short_call_calendar": "call",
-    "long_call_diagonal": "call",
-    "short_call_diagonal": "call",
-    "covered_call": "call",
-    "long_puts": "put",
-    "short_puts": "put",
-    "long_put_spread": "put",
-    "short_put_spread": "put",
-    "long_put_butterfly": "put",
-    "short_put_butterfly": "put",
-    "long_put_calendar": "put",
-    "short_put_calendar": "put",
-    "long_put_diagonal": "put",
-    "short_put_diagonal": "put",
-    "long_straddles": None,
-    "short_straddles": None,
-    "long_strangles": None,
-    "short_strangles": None,
-    "iron_condor": None,
-    "reverse_iron_condor": None,
-    "iron_butterfly": None,
-    "reverse_iron_butterfly": None,
-    "protective_put": None,
-    "collar": None,
-    "cash_secured_put": "put",
-    "call_back_spread": "call",
-    "put_back_spread": "put",
-    "call_front_spread": "call",
-    "put_front_spread": "put",
-    "long_call_condor": "call",
-    "short_call_condor": "call",
-    "long_put_condor": "put",
-    "short_put_condor": "put",
-}
+STRATEGY_OPTION_TYPE = {spec.name: spec.option_type for spec in get_strategy_specs()}
 
 # --- Plugin strategies ---
 for _name, _entry in get_plugin_strategies().items():

@@ -369,3 +369,5 @@ __all__ = [
     # Timestamp utilities
     "normalize_dates",
 ]
+
+from .strategy_specs import StrategySpec, get_strategy_specs
