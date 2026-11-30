@@ -200,15 +200,13 @@ uv run pre-commit install --hook-type pre-push
 
 Publishing to PyPI is automated via GitHub Actions (`.github/workflows/python-publish.yml`) using trusted publishing. Releases are cut with the **Release** workflow (`.github/workflows/release.yml`):
 
-1. In GitHub Actions, run **Release** (workflow_dispatch). Inputs:
-   - `version` — exact version (e.g., `2.3.1`, `2.4.0b1`), or leave empty to bump
+1. In GitHub Actions, run **Release** (`workflow_dispatch`). Inputs:
+   - `mode` — `dry-run` (default: run every check & wheel test without committing/tagging/publishing), `github-only` (bump, tag, GitHub release), or `github-and-pypi` (full release including PyPI publish)
    - `bump` — `patch` / `minor` / `major` when `version` is empty
-   - `prerelease` — mark the GitHub release as a pre-release (this does **not** stop the PyPI upload)
-   - `publish` — upload to PyPI; off by default, so tick it only for a real release
-   - `notes` — optional; auto-generated from merged PRs if empty
-   - `dry_run` — run every check and build the wheel, without committing, tagging, releasing, or publishing
+   - `version` — exact version (e.g., `2.4.1`, `2.5.0b1`), or leave empty to auto-bump
+   - `prerelease` — mark the GitHub release as a pre-release (does **not** stop PyPI upload when `mode: github-and-pypi`)
 2. Before anything is pushed, the workflow bumps the version in `pyproject.toml` and `uv.lock` (the lockfile records the project's own version) and checks the bumped tree: CI must be green on the source commit, then lint, type check, the full test suite, and the wheel build run. The full test suite is then run against the wheel installed into a clean venv.
-3. If checks pass, it commits and pushes the bump to the branch you ran it on, creates the `v<version>` tag and GitHub release, and, if `publish` is ticked, dispatches `python-publish.yml` on that tag.
+3. If checks pass and `mode != dry-run`, it commits and pushes the bump to the branch you ran it on, creates the `v<version>` tag and GitHub release (with auto-generated notes), and dispatches `python-publish.yml` on that tag when `mode: github-and-pypi`.
 
 Notes:
 - The release commit is pushed with `GITHUB_TOKEN`, which doesn't trigger CI, so the workflow runs the tests itself rather than relying on CI for that commit.
