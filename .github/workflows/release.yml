@@ -6,9 +6,9 @@
 # Verification runs before anything is pushed or tagged. The working tree that
 # is verified is the same tree that gets committed.
 #
-# Publishing is opt-in: the `publish` input must be ticked. A pre-release flag
-# only marks the GitHub release. It does not stop the PyPI upload, so betas
-# are only published when `publish` is set.
+# Publishing is opt-in via the `mode` dropdown (`dry-run` by default). A
+# pre-release flag only marks the GitHub release; it does not stop PyPI
+# uploads when `mode: github-and-pypi` is selected.
 #
 # Why python-publish is dispatched explicitly: events created with the default
 # GITHUB_TOKEN do not trigger other workflows, so the `release: published`
@@ -27,10 +27,15 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Exact version to release (e.g. 2.3.1, 2.4.0b1). Leave empty to bump from the current version. Pass this explicitly when retrying a failed run."
-        required: false
-        type: string
+      mode:
+        description: "Release mode: dry-run (checks only), github-only (tag + GitHub release), or github-and-pypi (full release)"
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - github-only
+          - github-and-pypi
+        default: dry-run
       bump:
         description: "Bump type used when version is empty"
         required: true
@@ -40,23 +45,13 @@ on:
           - minor
           - major
         default: patch
+      version:
+        description: "Exact version to release (e.g. 2.4.1, 2.5.0b1). Leave empty to auto-bump. Pass explicitly when retrying a failed run."
+        required: false
+        type: string
       prerelease:
         description: "Mark the GitHub release as a pre-release (does not affect PyPI)"
         required: true
-        type: boolean
-        default: false
-      publish:
-        description: "Upload to PyPI. Off by default: leave unticked for a dry check or a GitHub-only release."
-        required: true
-        type: boolean
-        default: false
-      notes:
-        description: "Release notes (leave empty to auto-generate from merged PRs)"
-        required: false
-        type: string
-      dry_run:
-        description: "Run every check and the wheel build, but make no commit, tag, release, or PyPI publish"
-        required: false
         type: boolean
         default: false
 
@@ -151,7 +146,7 @@ jobs:
           echo "release_exists=$release_exists" >> "$GITHUB_OUTPUT"
 
       - name: Require green CI on the source commit
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -186,7 +181,7 @@ jobs:
           fi
 
       - name: Apply version to pyproject.toml and uv.lock
-        if: ${{ (steps.state.outputs.release_exists == 'false' || inputs.dry_run) && steps.version.outputs.needs_bump == 'true' }}
+        if: ${{ (steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run') && steps.version.outputs.needs_bump == 'true' }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -209,38 +204,38 @@ jobs:
           EOF
 
       - name: Set up uv
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         uses: astral-sh/setup-uv@v7
 
       - name: Set up Python
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         run: uv python install 3.13
 
       - name: Check uv.lock is up to date
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         run: uv lock --check
 
       - name: Install dependencies
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         run: uv sync --extra data --extra ui
 
       - name: Lint and type check
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         run: |
           uv run ruff format --check optopsy/ tests/
           uv run ruff check optopsy/ tests/
           uv run ty check optopsy/
 
       - name: Run test suite
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         run: uv run pytest tests/ -v
 
       - name: Build wheel and sdist
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         run: uv build
 
       - name: Test the built wheel in a clean environment
-        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.dry_run }}
+        if: ${{ steps.state.outputs.release_exists == 'false' || inputs.mode == 'dry-run' }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -269,7 +264,7 @@ jobs:
           "$RUNNER_TEMP/wheel-venv/bin/python" -m pytest tests -q -p no:cacheprovider
 
       - name: Dry run summary
-        if: inputs.dry_run
+        if: ${{ inputs.mode == 'dry-run' }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION_OUT: ${{ steps.version.outputs.version }}
@@ -290,7 +285,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit and push version bump
-        if: ${{ !inputs.dry_run && steps.state.outputs.release_exists == 'false' && steps.version.outputs.needs_bump == 'true' }}
+        if: ${{ inputs.mode != 'dry-run' && steps.state.outputs.release_exists == 'false' && steps.version.outputs.needs_bump == 'true' }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -301,26 +296,20 @@ jobs:
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Create GitHub release
-        if: ${{ !inputs.dry_run && steps.state.outputs.release_exists == 'false' }}
+        if: ${{ inputs.mode != 'dry-run' && steps.state.outputs.release_exists == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          NOTES: ${{ inputs.notes }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          args=(--target "$(git rev-parse HEAD)" --title "$TAG")
-          if [ -n "$NOTES" ]; then
-            args+=(--notes "$NOTES")
-          else
-            args+=(--generate-notes)
-          fi
+          args=(--target "$(git rev-parse HEAD)" --title "$TAG" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
           gh release create "$TAG" "${args[@]}"
 
       - name: Dispatch PyPI publish
-        if: ${{ !inputs.dry_run && inputs.publish }}
+        if: ${{ inputs.mode == 'github-and-pypi' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
