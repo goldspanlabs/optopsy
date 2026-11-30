@@ -878,13 +878,23 @@ def _build_trade_log(
 
 
 def _extract_partial_kwarg(strategy: Callable[..., Any], key: str) -> tuple[bool, Any]:
-    """Return ``(True, value)`` if *key* is bound in a ``functools.partial`` chain."""
+    """Find an effective bound argument through partials and strategy specs.
+
+    Traverse from outside in so outer partial keywords override inner ones,
+    including an explicit None. simulate() handles direct kwargs first.
+    """
+    from .strategy_specs import StrategySpec
+
     fn: Any = strategy
-    while isinstance(fn, partial):
-        if fn.keywords and key in fn.keywords:
-            return True, fn.keywords[key]
-        fn = fn.func
-    return False, None
+    while True:
+        if isinstance(fn, partial):
+            if fn.keywords and key in fn.keywords:
+                return True, fn.keywords[key]
+            fn = fn.func
+        elif isinstance(fn, StrategySpec):
+            fn = fn.function
+        else:
+            return False, None
 
 
 def simulate(

@@ -228,7 +228,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "Protective put — long stock + long put for downside protection",
             False,
             None,
-            2,
+            1,
             False,
         ),
         StrategySpec(
@@ -237,7 +237,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "Collar — long stock + short OTM call + long OTM put for hedged income",
             False,
             None,
-            3,
+            2,
             False,
         ),
         StrategySpec(
