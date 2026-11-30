@@ -10,6 +10,7 @@ calendar-specific P&L calculation.
 
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from .filters import (
@@ -218,14 +219,73 @@ def _find_calendar_exit_prices(
             return merged.iloc[:0]
 
         all_exit_dates = merged["exit_date"].unique()
-        exit_data = exit_pool[exit_pool["quote_date"].isin(all_exit_dates)]
+        all_exps = np.unique(
+            np.concatenate(
+                [
+                    merged["expiration_leg1"].unique(),
+                    merged["expiration_leg2"].unique(),
+                ]
+            )
+        )
+        all_strikes = (
+            merged["strike"].unique()
+            if same_strike
+            else np.unique(
+                np.concatenate(
+                    [merged["strike_leg1"].unique(), merged["strike_leg2"].unique()]
+                )
+            )
+        )
+        exit_mask = (
+            exit_pool["quote_date"].isin(all_exit_dates).to_numpy()
+            & exit_pool["expiration"].isin(all_exps).to_numpy()
+            & exit_pool["strike"].isin(all_strikes).to_numpy()
+            & exit_pool["option_type"].isin(merged["option_type"].unique()).to_numpy()
+            & exit_pool["underlying_symbol"]
+            .isin(merged["underlying_symbol"].unique())
+            .to_numpy()
+        )
+        exit_keep = [
+            "underlying_symbol",
+            "quote_date",
+            "option_type",
+            "expiration",
+            "strike",
+            "bid",
+            "ask",
+        ] + (["volume"] if "volume" in exit_pool.columns else [])
+        exit_data = exit_pool.loc[exit_mask, exit_keep].drop_duplicates(
+            subset=[
+                "underlying_symbol",
+                "quote_date",
+                "option_type",
+                "expiration",
+                "strike",
+            ],
+            keep="first",
+        )
         if exit_data.empty:
             return merged.iloc[:0]
 
         for leg_num in [1, 2]:
-            exit_subset, join_cols = _get_exit_leg_subset(
-                exit_data, leg_num, same_strike
-            )
+            strike_col = _get_strike_column(same_strike, leg_num)
+            rename_map = {
+                "quote_date": "exit_date",
+                "expiration": f"expiration_leg{leg_num}",
+                "bid": f"exit_bid_leg{leg_num}",
+                "ask": f"exit_ask_leg{leg_num}",
+                "volume": f"exit_volume_leg{leg_num}",
+            }
+            if not same_strike:
+                rename_map["strike"] = strike_col
+            exit_subset = exit_data.rename(columns=rename_map)
+            join_cols = [
+                "underlying_symbol",
+                "exit_date",
+                "option_type",
+                f"expiration_leg{leg_num}",
+                strike_col,
+            ]
             merged = pd.merge(merged, exit_subset, on=join_cols, how="inner")
             if merged.empty:
                 return merged

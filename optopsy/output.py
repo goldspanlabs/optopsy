@@ -24,19 +24,24 @@ def _group_by_intervals(
     per group from the raw ``pct_change`` values.
     """
     # Use observed=True to only return groups with actual data (avoids pandas 3.0
-    # issue where observed=False returns all category combinations as empty rows)
-    grouped = data.groupby(cols, observed=True)["pct_change"]
-    grouped_dataset = grouped.describe()
+    # issue where observed=False returns all category combinations as empty rows).
+    # Compute all descriptive stats + win_rate + profit_factor in a single C-level
+    # groupby pass instead of groupby().describe() (which runs a Python apply loop)
+    # plus a second groupby.
+    if data.empty:
+        empty_idx = (
+            pd.MultiIndex.from_arrays([pd.Index([], name=c) for c in cols], names=cols)
+            if len(cols) > 1
+            else pd.Index([], name=cols[0])
+        )
+        return pd.DataFrame(columns=describe_cols, index=empty_idx, dtype=float)
 
-    # Compute win_rate and profit_factor per group using fully vectorized
-    # operations.  Pre-compute boolean/masked columns once, then let
-    # groupby.sum() run at C level — avoids per-group Python lambdas and
-    # repeated dropna() calls.
     pct = data["pct_change"]
     _metrics = pd.DataFrame(
         {
-            "_valid": pct.notna().astype(int),
-            "_win": (pct > 0).astype(int),
+            "pct_change": pct,
+            "_valid": pct.notna().astype(np.int64),
+            "_win": (pct > 0).astype(np.int64),
             "_win_amt": pct.where(pct > 0, 0.0).fillna(0.0),
             "_loss_amt": pct.where(pct < 0, 0.0).fillna(0.0),
         },
@@ -44,18 +49,34 @@ def _group_by_intervals(
     )
     for c in cols:
         _metrics[c] = data[c]
+
     _g = _metrics.groupby(cols, observed=True)
-    valid_counts = _g["_valid"].sum()
-    win_counts = _g["_win"].sum()
-    gross_wins = _g["_win_amt"].sum()
-    gross_losses = _g["_loss_amt"].sum()
+    agg = _g.agg(
+        count=("pct_change", "count"),
+        mean=("pct_change", "mean"),
+        std=("pct_change", "std"),
+        min=("pct_change", "min"),
+        max=("pct_change", "max"),
+        _valid=("_valid", "sum"),
+        _win=("_win", "sum"),
+        _win_amt=("_win_amt", "sum"),
+        _loss_amt=("_loss_amt", "sum"),
+    )
+
+    if agg.empty:
+        return pd.DataFrame(columns=describe_cols, index=agg.index, dtype=float)
+
+    quantiles = _g["pct_change"].quantile(np.array([0.25, 0.5, 0.75])).unstack(level=-1)
+
+    valid_counts = agg["_valid"]
+    win_counts = agg["_win"]
+    gross_wins = agg["_win_amt"]
+    gross_losses = agg["_loss_amt"]
 
     safe_valid = np.where(valid_counts > 0, valid_counts, 1)
-    grouped_dataset["win_rate"] = np.where(
-        valid_counts > 0, win_counts / safe_valid, np.nan
-    )
+    win_rate = np.where(valid_counts > 0, win_counts / safe_valid, np.nan)
     safe_losses = np.where(gross_losses != 0, gross_losses, 1.0)
-    grouped_dataset["profit_factor"] = np.where(
+    profit_factor = np.where(
         valid_counts == 0,
         np.nan,
         np.where(
@@ -63,6 +84,22 @@ def _group_by_intervals(
             np.abs(gross_wins / safe_losses),
             np.where(gross_wins > 0, np.inf, 0.0),
         ),
+    )
+
+    grouped_dataset = pd.DataFrame(
+        {
+            "count": agg["count"].astype(float),
+            "mean": agg["mean"],
+            "std": agg["std"],
+            "min": agg["min"],
+            "25%": quantiles[0.25],
+            "50%": quantiles[0.5],
+            "75%": quantiles[0.75],
+            "max": agg["max"],
+            "win_rate": win_rate,
+            "profit_factor": profit_factor,
+        },
+        index=agg.index,
     )
 
     # If all non-count statistical columns are NaN (e.g. groups where every

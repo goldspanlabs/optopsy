@@ -33,7 +33,7 @@ def _eval_signal_on_data(
     ):
         return sig(data)
 
-    norm_dates = normalize_dates(pd.to_datetime(data["quote_date"]))
+    norm_dates = normalize_dates(data["quote_date"])
     dedup_keys = pd.DataFrame(
         {
             "underlying_symbol": data["underlying_symbol"].values,
@@ -141,7 +141,7 @@ def sustained(signal_func: SignalFunc, days: int = 5) -> SignalFunc:
             # Evaluate on full per-strike data, collapse to 1 bool per (symbol, date),
             # compute rolling minimum across consecutive dates, then map back.
             raw = signal_func(data).fillna(False).astype(bool)
-            norm_dates = normalize_dates(pd.to_datetime(data["quote_date"]))
+            norm_dates = normalize_dates(data["quote_date"])
             daily = (
                 pd.DataFrame(
                     {
@@ -209,7 +209,7 @@ def custom_signal(df: pd.DataFrame, flag_col: str = "signal") -> SignalFunc:
     )
 
     def _signal(data: pd.DataFrame) -> "pd.Series[bool]":
-        dates = normalize_dates(pd.to_datetime(data["quote_date"]))
+        dates = normalize_dates(data["quote_date"])
         lookup = pd.MultiIndex.from_arrays([data["underlying_symbol"], dates])
         return pd.Series(lookup.isin(valid_idx), index=data.index, dtype=bool)
 
@@ -309,14 +309,15 @@ def signal_dates(
             op.signal(op.rsi_below()) & op.signal(op.sma_above(200)),
         )
     """
-    df = stock_data.copy()
-    df["quote_date"] = normalize_dates(pd.to_datetime(df["quote_date"]))
+    df = stock_data.copy(deep=False)
+    norm_qd = normalize_dates(df["quote_date"])
+    if norm_qd is not df["quote_date"]:
+        df["quote_date"] = norm_qd
     if not _requires_per_strike(signal_func):
         df = df.drop_duplicates(["underlying_symbol", "quote_date"])
-    df = df.sort_values(["underlying_symbol", "quote_date"]).reset_index(drop=True)
+        df = df.sort_values(["underlying_symbol", "quote_date"]).reset_index(drop=True)
     mask = signal_func(df)
-    return (
-        df.loc[mask, ["underlying_symbol", "quote_date"]]
-        .drop_duplicates()
-        .reset_index(drop=True)
-    )
+    result = df.loc[mask, ["underlying_symbol", "quote_date"]].drop_duplicates()
+    if _requires_per_strike(signal_func):
+        result = result.sort_values(["underlying_symbol", "quote_date"])
+    return result.reset_index(drop=True)

@@ -114,11 +114,22 @@ def _merge_entries_with_exits(
             .drop(columns=["_dte_diff"])
         )
 
+    # Columns present only on entries (omitted from narrowed exits) won't receive
+    # the "_entry" suffix from merge(); normalize their names in O(1).
+    entry_only_renames = {
+        c: f"{c}_entry"
+        for c in ("delta", "implied_volatility", "underlying_price")
+        if c in result.columns and f"{c}_entry" not in result.columns
+    }
+    if entry_only_renames:
+        result = result.rename(columns=entry_only_renames)
+
     # Build output columns, including only those present in the result
     output_cols = [c for c in evaluated_cols if c in result.columns]
     for opt_col in (
         "delta_entry",
         "implied_volatility_entry",
+        "underlying_price_entry",
         "volume_entry",
         "volume_exit",
     ):
@@ -168,6 +179,34 @@ def _match_entries_exits(
     )
 
 
+_ENTRY_POOL_COLS = (
+    "underlying_symbol",
+    "option_type",
+    "expiration",
+    "quote_date",
+    "dte",
+    "strike",
+    "bid",
+    "ask",
+    "delta",
+    "implied_volatility",
+    "underlying_price",
+    "volume",
+)
+
+_EXIT_POOL_COLS = (
+    "underlying_symbol",
+    "option_type",
+    "expiration",
+    "quote_date",
+    "dte",
+    "strike",
+    "bid",
+    "ask",
+    "volume",
+)
+
+
 def _prepare_leg_pool(
     data: pd.DataFrame,
     *,
@@ -186,15 +225,33 @@ def _prepare_leg_pool(
     """
     lower_dte = max(0, exit_dte - exit_dte_tolerance)
     with_dte = data if "dte" in data.columns else _assign_dte(data)
-    trimmed = _trim(with_dte, "dte", lower_dte, max_entry_dte)
 
-    # Entries must still be at or above exit_dte even when data retains lower
-    # DTE rows for exit_dte_tolerance matching.
-    entry_pool = _remove_min_bid_ask(_ltrim(trimmed, "dte", exit_dte), min_bid_ask)
+    dte_arr = with_dte["dte"].to_numpy()
+    bid_arr = with_dte["bid"].to_numpy()
+    ask_arr = with_dte["ask"].to_numpy()
+
+    # Single fused mask for entry_pool avoids intermediate full-frame copies.
+    # Entries must still be at or above exit_dte even when exit_dte_tolerance > 0.
+    entry_mask = (
+        (dte_arr >= exit_dte)
+        & (dte_arr <= max_entry_dte)
+        & (bid_arr > min_bid_ask)
+        & (ask_arr > min_bid_ask)
+    )
+    entry_cols = [c for c in _ENTRY_POOL_COLS if c in with_dte.columns]
+    entry_pool = with_dte.loc[entry_mask, entry_cols]
     if entry_dates is not None and not entry_pool.empty:
         entry_pool = _apply_signal_filter(entry_pool, entry_dates)
 
-    exit_candidates = trimmed
+    # Slice exit candidates directly to target DTE window and only exit columns
+    # so unused columns (delta, IV, greeks) aren't copied through dedup & merge.
+    upper_exit_dte = min(max_entry_dte, exit_dte + exit_dte_tolerance)
+    if exit_dte_tolerance == 0:
+        exit_mask = (dte_arr == exit_dte) & (dte_arr <= max_entry_dte)
+    else:
+        exit_mask = (dte_arr >= lower_dte) & (dte_arr <= upper_exit_dte)
+    exit_cols = [c for c in _EXIT_POOL_COLS if c in with_dte.columns]
+    exit_candidates = with_dte.loc[exit_mask, exit_cols]
     if exit_dates is not None and not exit_candidates.empty:
         exit_candidates = _apply_signal_filter(exit_candidates, exit_dates)
 
@@ -220,6 +277,7 @@ def _evaluate_prepared_leg(
     exit_dte_tolerance: int = 0,
     delta_interval: float = 0.05,
     select_closest_exit: bool = True,
+    cut_intervals: bool = True,
 ) -> pd.DataFrame:
     """Evaluate a single leg from precomputed entry pool and exit rows."""
     entries = _select_closest_delta(
@@ -228,17 +286,18 @@ def _evaluate_prepared_leg(
         delta_range_min,
         delta_range_max,
     )
-    return (
-        _merge_entries_with_exits(
-            entries,
-            exits,
-            exit_dte=exit_dte,
-            exit_dte_tolerance=exit_dte_tolerance,
-            select_closest_exit=select_closest_exit,
-        )
-        .pipe(_cut_options_by_dte, dte_interval, max_entry_dte)
-        .pipe(_cut_options_by_delta, delta_interval)
+    evaluated = _merge_entries_with_exits(
+        entries,
+        exits,
+        exit_dte=exit_dte,
+        exit_dte_tolerance=exit_dte_tolerance,
+        select_closest_exit=select_closest_exit,
     )
+    if cut_intervals:
+        evaluated = evaluated.pipe(
+            _cut_options_by_dte, dte_interval, max_entry_dte
+        ).pipe(_cut_options_by_delta, delta_interval)
+    return evaluated
 
 
 def _evaluate_options(data: pd.DataFrame, **kwargs: Any) -> pd.DataFrame:

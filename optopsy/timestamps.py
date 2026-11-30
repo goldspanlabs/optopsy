@@ -34,6 +34,9 @@ def normalize_dates(series: pd.Series) -> pd.Series:
     Returns:
         Timezone-naive Series with time component removed.
     """
+    if not pd.api.types.is_datetime64_any_dtype(series):
+        series = pd.to_datetime(series)
+
     tz = getattr(series.dt, "tz", None)
     if tz is None:
         if len(series) == 0:
