@@ -10,7 +10,15 @@ boundaries** (merges / ``.isin()`` lookups) that strips timezones and
 truncates to date-level so both sides always agree.
 """
 
+import numpy as np
 import pandas as pd
+
+_UNITS_PER_DAY = {
+    "s": 86_400,
+    "ms": 86_400_000,
+    "us": 86_400_000_000,
+    "ns": 86_400_000_000_000,
+}
 
 
 def normalize_dates(series: pd.Series) -> pd.Series:
@@ -26,10 +34,26 @@ def normalize_dates(series: pd.Series) -> pd.Series:
     Returns:
         Timezone-naive Series with time component removed.
     """
+    tz = getattr(series.dt, "tz", None)
+    if tz is None:
+        if len(series) == 0:
+            return series
+        arr = series.to_numpy()
+        if np.issubdtype(arr.dtype, np.datetime64):
+            unit = np.datetime_data(arr.dtype)[0]
+            if unit == "D":
+                return series
+            step = _UNITS_PER_DAY.get(unit)
+            if step is not None:
+                i64 = arr.view("int64")
+                nat = np.iinfo(np.int64).min
+                if bool(np.all((i64 == nat) | (i64 % step == 0))):
+                    return series
+
     s = series.copy()
 
     # Strip timezone if present
-    if hasattr(s.dt, "tz") and s.dt.tz is not None:
+    if tz is not None:
         s = s.dt.tz_localize(None)
 
     # Floor to day
