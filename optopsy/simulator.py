@@ -458,6 +458,115 @@ _BUILTIN_SELECTORS: dict[str, Callable[..., pd.Series]] = {
 }
 
 
+def _select_grouped_extremum(
+    raw: pd.DataFrame,
+    group_cols: list[str],
+    metric: pd.Series,
+    *,
+    pick_max: bool = False,
+) -> pd.DataFrame:
+    """Vectorized per-group argmin/argmax selection with all-NaN fallback to first row."""
+    group_keys = [raw[c] for c in group_cols]
+    if not metric.isna().any():
+        g = metric.groupby(group_keys, sort=True)
+        idx = g.idxmax() if pick_max else g.idxmin()
+        return raw.loc[idx]
+
+    first_idx = (
+        pd.Series(raw.index, index=raw.index).groupby(group_keys, sort=True).first()
+    )
+    valid_mask = metric.notna()
+    if not valid_mask.any():
+        return raw.loc[first_idx]
+
+    valid_keys = [raw[c][valid_mask] for c in group_cols]
+    g_valid = metric[valid_mask].groupby(valid_keys, sort=True)
+    valid_idx = g_valid.idxmax() if pick_max else g_valid.idxmin()
+    idx = valid_idx.reindex(first_idx.index).fillna(first_idx).astype(raw.index.dtype)
+    return raw.loc[idx]
+
+
+def _select_grouped_builtin(
+    raw: pd.DataFrame, group_cols: list[str], selector_name: str
+) -> pd.DataFrame:
+    """Vectorized selection for built-in selectors, avoiding per-group Python loops."""
+    if selector_name == "first":
+        group_keys = [raw[c] for c in group_cols]
+        first_idx = (
+            pd.Series(raw.index, index=raw.index).groupby(group_keys, sort=True).first()
+        )
+        return raw.loc[first_idx]
+
+    if selector_name == "highest_premium":
+        cost_col = _find_cost_col(raw)
+        return _select_grouped_extremum(
+            raw, group_cols, raw[cost_col], pick_max=(cost_col == "entry")
+        )
+
+    if selector_name == "lowest_premium":
+        cost_col = _find_cost_col(raw)
+        return _select_grouped_extremum(
+            raw, group_cols, raw[cost_col].abs(), pick_max=False
+        )
+
+    # selector_name == "nearest"
+    metric: pd.Series | None = None
+    has_stock_col = "option_type_leg1" in raw.columns
+    if (
+        has_stock_col
+        and bool((raw["option_type_leg1"] == "stock").all())
+        and "delta_entry_leg2" in raw.columns
+        and raw["delta_entry_leg2"].notna().any()
+    ):
+        metric = (raw["delta_entry_leg2"].abs() - 0.50).abs()
+    elif has_stock_col and bool((raw["option_type_leg1"] == "stock").any()):
+        # Mixed stock / non-stock groups: fall back to per-group selector
+        return pd.DataFrame(
+            [_select_nearest(group) for _, group in raw.groupby(group_cols)]
+        )
+    else:
+        for delta_col in ("delta_entry", "delta_entry_leg1", "delta_leg1"):
+            if delta_col in raw.columns and raw[delta_col].notna().any():
+                metric = (raw[delta_col].abs() - 0.50).abs()
+                break
+
+        if metric is None:
+            strike_col = (
+                "strike"
+                if "strike" in raw.columns
+                else ("strike_leg1" if "strike_leg1" in raw.columns else None)
+            )
+            underlying_col: str | None = (
+                "underlying_price_entry"
+                if "underlying_price_entry" in raw.columns
+                else (
+                    "underlying_price_entry_leg1"
+                    if "underlying_price_entry_leg1" in raw.columns
+                    else None
+                )
+            )
+            if strike_col is not None and underlying_col is not None:
+                metric = (raw[strike_col] - raw[underlying_col]).abs()
+
+    if metric is None:
+        return _select_grouped_builtin(raw, group_cols, "first")
+
+    # Fast path when no group is all-NaN in the primary metric
+    if not metric.isna().any():
+        return _select_grouped_extremum(raw, group_cols, metric, pick_max=False)
+
+    # Check if every group has at least one non-NaN value; if any group is
+    # all-NaN, fall back to _select_nearest so secondary fallback columns
+    # (e.g. strike - underlying_price) are respected per group.
+    group_keys = [raw[c] for c in group_cols]
+    if bool(metric.notna().groupby(group_keys, sort=False).any().all()):
+        return _select_grouped_extremum(raw, group_cols, metric, pick_max=False)
+
+    return pd.DataFrame(
+        [_select_nearest(group) for _, group in raw.groupby(group_cols)]
+    )
+
+
 def _find_cost_col(df: pd.DataFrame) -> str:
     """Find the entry cost column in the dataframe."""
     if "total_entry_cost" in df.columns:
@@ -898,9 +1007,12 @@ def simulate(
     else:
         group_cols = [group_col]
 
-    selected_raw = pd.DataFrame(
-        [select_fn(group) for _, group in raw.groupby(group_cols)]
-    )
+    if isinstance(selector, str):
+        selected_raw = _select_grouped_builtin(raw, group_cols, selector)
+    else:
+        selected_raw = pd.DataFrame(
+            [select_fn(group) for _, group in raw.groupby(group_cols)]
+        )
 
     # Detect short single-leg strategies so normalisation can negate prices
     strategy_name = _unwrap_strategy_name(strategy)

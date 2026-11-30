@@ -36,9 +36,16 @@ from .calendar import (
     _prepare_calendar_leg,
 )
 from .checks import _run_calendar_checks, _run_checks
-from .evaluation import _evaluate_all_options
+from .evaluation import (
+    _calls,
+    _evaluate_all_options,
+    _evaluate_prepared_leg,
+    _normalize_option_type,
+    _prepare_leg_pool,
+    _puts,
+)
 from .exits import _apply_early_exits
-from .filters import _apply_signal_filter, _assign_dte
+from .filters import _apply_signal_filter
 from .output import _format_calendar_output, _format_output
 from .pricing import (
     _assign_profit,
@@ -208,6 +215,26 @@ def _widen_numeric_columns(data: pd.DataFrame) -> None:
             )
 
 
+def _normalize_input_data(data: pd.DataFrame) -> pd.DataFrame:
+    """Return a shallow-copied DataFrame with normalized dates, option_type, and numeric dtypes.
+
+    Avoids full-frame copies and redundant string/date transforms when the input
+    is already normalized (e.g. from ``csv_data`` or ``options_data``).
+    """
+    data = data.copy(deep=False)
+    norm_qd = normalize_dates(data["quote_date"])
+    if norm_qd is not data["quote_date"]:
+        data["quote_date"] = norm_qd
+    norm_exp = normalize_dates(data["expiration"])
+    if norm_exp is not data["expiration"]:
+        data["expiration"] = norm_exp
+    norm_ot = _normalize_option_type(data["option_type"])
+    if norm_ot is not data["option_type"]:
+        data["option_type"] = norm_ot
+    _widen_numeric_columns(data)
+    return data
+
+
 def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
     """
     Main entry point for processing option strategies.
@@ -229,12 +256,7 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
     # (signal filtering, entry/exit matching) work regardless of source.
     # Also widen integer/nullable numeric columns to float64 to prevent narrow
     # integer overflow (e.g. uint8 bid/ask) or pd.NA arithmetic failures.
-    data = data.copy()
-    data["quote_date"] = normalize_dates(data["quote_date"])
-    data["expiration"] = normalize_dates(data["expiration"])
-    # Normalize option_type once so _calls/_puts avoid repeated .str.lower() calls
-    data["option_type"] = data["option_type"].str.lower()
-    _widen_numeric_columns(data)
+    data = _normalize_input_data(data)
 
     leg_def = context["leg_def"]
     leg_deltas = [params.get(f"leg{i}_delta") for i in range(1, 5)]
@@ -250,40 +272,69 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
     # Build join_on from context
     join_on = context.get("join_on")
 
-    # Pre-filter only the option types actually needed by this strategy
-    from .evaluation import _calls, _puts
-
-    needed_filters = {leg[1] for leg in leg_def}
-    _prefiltered = {f: f(data) for f in needed_filters if f in (_calls, _puts)}
-
     # For multi-leg strategies with exit_dte_tolerance > 0, retain all eligible
     # exit candidates across legs so _merge_legs can match on a common exit date
     # before selecting the closest exit per completed position.
     select_closest_exit = len(leg_def) == 1 or params["exit_dte_tolerance"] == 0
 
-    # Evaluate each leg independently
-    leg_results = []
-    for leg, delta_target in zip(leg_def, leg_deltas[: len(leg_def)]):
-        option_filter = leg[1]  # _calls or _puts
-        leg_data = _prefiltered.get(option_filter)
-        if leg_data is None:
-            leg_data = option_filter(data)
+    # Compute DTE once on the root frame, then precompute entry pools and exits
+    # once per needed option type (_calls/_puts) instead of once per leg.
+    data_with_dte = data.copy(deep=False)
+    data_with_dte["dte"] = (data["expiration"] - data["quote_date"]).dt.days
 
-        evaluated = _evaluate_all_options(
-            leg_data,
-            dte_interval=params["dte_interval"],
+    needed_filters = {leg[1] for leg in leg_def}
+    _prepared_pools = {
+        f: _prepare_leg_pool(
+            f(data_with_dte),
             max_entry_dte=params["max_entry_dte"],
             exit_dte=params["exit_dte"],
             exit_dte_tolerance=params["exit_dte_tolerance"],
             min_bid_ask=params["min_bid_ask"],
-            delta_target=delta_target["target"],
-            delta_range_min=delta_target["min"],
-            delta_range_max=delta_target["max"],
-            delta_interval=params["delta_interval"],
             entry_dates=params["entry_dates"],
             exit_dates=params["exit_dates"],
             select_closest_exit=select_closest_exit,
         )
+        for f in needed_filters
+        if f in (_calls, _puts)
+    }
+
+    # Evaluate each leg independently using shared precomputed pools
+    leg_results = []
+    for leg, delta_target in zip(leg_def, leg_deltas[: len(leg_def)]):
+        option_filter = leg[1]  # _calls or _puts
+        prepared = _prepared_pools.get(option_filter)
+        if prepared is not None:
+            entry_pool, exits = prepared
+            evaluated = _evaluate_prepared_leg(
+                entry_pool,
+                exits,
+                delta_target=delta_target["target"],
+                delta_range_min=delta_target["min"],
+                delta_range_max=delta_target["max"],
+                dte_interval=params["dte_interval"],
+                max_entry_dte=params["max_entry_dte"],
+                exit_dte=params["exit_dte"],
+                exit_dte_tolerance=params["exit_dte_tolerance"],
+                delta_interval=params["delta_interval"],
+                select_closest_exit=select_closest_exit,
+            )
+        else:
+            leg_data = option_filter(data_with_dte)
+            evaluated = _evaluate_all_options(
+                leg_data,
+                dte_interval=params["dte_interval"],
+                max_entry_dte=params["max_entry_dte"],
+                exit_dte=params["exit_dte"],
+                exit_dte_tolerance=params["exit_dte_tolerance"],
+                min_bid_ask=params["min_bid_ask"],
+                delta_target=delta_target["target"],
+                delta_range_min=delta_target["min"],
+                delta_range_max=delta_target["max"],
+                delta_interval=params["delta_interval"],
+                entry_dates=params["entry_dates"],
+                exit_dates=params["exit_dates"],
+                select_closest_exit=select_closest_exit,
+            )
         leg_results.append(evaluated)
 
     # Build external_cols with delta_range_legN
@@ -423,15 +474,9 @@ def _process_calendar_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFra
             df, params, internal_cols, external_cols, same_strike
         )
 
-    # Normalize dates/option_type once at the root; _assign_dte returns a new
-    # DataFrame via .assign(), so no explicit .copy() needed.
-    data = data.assign(
-        quote_date=normalize_dates(data["quote_date"]),
-        expiration=normalize_dates(data["expiration"]),
-        option_type=data["option_type"].str.lower(),
-    )
-    _widen_numeric_columns(data)
-    data = _assign_dte(data)
+    # Normalize dates/option_type once at the root without deep-copying unchanged columns.
+    data = _normalize_input_data(data)
+    data["dte"] = (data["expiration"] - data["quote_date"]).dt.days
 
     # Filter by each leg's option type BEFORE delta selection (avoids evaluating
     # unneeded option types and respects leg_def[1][1] if legs differ).

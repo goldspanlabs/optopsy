@@ -78,6 +78,59 @@ def _apply_early_exits(
         )
 
 
+def _prepare_chain_for_exits(
+    data: pd.DataFrame,
+    contract_cols: List[str],
+    symbols: Optional[np.ndarray] = None,
+    expirations: Optional[np.ndarray] = None,
+    strikes: Optional[np.ndarray] = None,
+    min_date: Any = None,
+    max_date: Any = None,
+) -> pd.DataFrame:
+    """Pre-filter, deduplicate, and compute midpoints on raw chain ONCE for early exits.
+
+    Avoids repeating full-chain filtering, deduplication, and midpoint arithmetic
+    for every leg and again during exit replacement.
+    """
+    available_cols = [c for c in contract_cols if c in data.columns]
+    if not available_cols:
+        return pd.DataFrame(columns=["quote_date", "bid", "ask", "_mid"])
+
+    mask = np.ones(len(data), dtype=bool)
+    if (
+        expirations is not None
+        and len(expirations) > 0
+        and "expiration" in data.columns
+    ):
+        mask &= data["expiration"].isin(expirations).to_numpy()
+    if symbols is not None and len(symbols) > 0 and "underlying_symbol" in data.columns:
+        mask &= data["underlying_symbol"].isin(symbols).to_numpy()
+    if strikes is not None and len(strikes) > 0 and "strike" in data.columns:
+        mask &= data["strike"].isin(strikes).to_numpy()
+    if min_date is not None and pd.notna(min_date) and "quote_date" in data.columns:
+        mask &= (data["quote_date"] > min_date).to_numpy()
+    if max_date is not None and pd.notna(max_date) and "quote_date" in data.columns:
+        mask &= (data["quote_date"] < max_date).to_numpy()
+
+    keep_cols = list(
+        dict.fromkeys(
+            available_cols
+            + ["quote_date", "bid", "ask"]
+            + (["volume"] if "volume" in data.columns else [])
+        )
+    )
+    filtered = data.loc[mask, keep_cols]
+    if filtered.empty:
+        return filtered.assign(_mid=pd.Series(dtype="float64"))
+
+    dedup_keys = list(dict.fromkeys(available_cols + ["quote_date"]))
+    deduped = filtered.drop_duplicates(subset=dedup_keys, keep="first")
+    deduped = deduped.assign(
+        _mid=(deduped["bid"].astype("float64") + deduped["ask"].astype("float64")) / 2
+    )
+    return deduped
+
+
 def _apply_single_leg_exits(
     result: pd.DataFrame,
     data: pd.DataFrame,
@@ -99,15 +152,32 @@ def _apply_single_leg_exits(
     result["exit_type"] = "expiration"
     result["_early_exit_date"] = pd.NaT
 
-    # Get intermediate snapshots strictly between entry and planned exit
+    # Pre-filter and deduplicate chain once for both intermediate scan and replacement
     contract_cols = ["underlying_symbol", "option_type", "expiration", "strike"]
     exit_date_col = _resolve_col(result, ("quote_date_exit", "exit_date"))
+    has_planned_exit = exit_date_col is not None
+    prepared_data = _prepare_chain_for_exits(
+        data,
+        contract_cols,
+        symbols=result["underlying_symbol"].unique()
+        if "underlying_symbol" in result.columns
+        else None,
+        expirations=result["expiration"].unique()
+        if "expiration" in result.columns
+        else None,
+        strikes=result["strike"].unique() if "strike" in result.columns else None,
+        min_date=result["quote_date_entry"].min() if has_planned_exit else None,
+        max_date=result[exit_date_col].max() if exit_date_col is not None else None,
+    )
+
+    # Get intermediate snapshots strictly between entry and planned exit
     intermediates = _get_intermediate_snapshots(
         data,
         result,
         contract_cols,
         "quote_date_entry",
         exit_date_col=exit_date_col,
+        prepared_data=prepared_data,
     )
 
     if intermediates.empty:
@@ -133,7 +203,12 @@ def _apply_single_leg_exits(
 
     if not triggered.empty:
         result = _replace_exits_single_leg(
-            result, triggered, data, side_value, params or {}
+            result,
+            triggered,
+            data,
+            side_value,
+            params or {},
+            prepared_data=prepared_data,
         )
 
     result.drop(columns=["_trade_id"], inplace=True)
@@ -162,29 +237,17 @@ def _apply_multi_leg_exits(
 
     contract_cols = ["underlying_symbol", "option_type", "expiration", "strike"]
 
-    # Determine whether trades already carry a planned exit date column; only
-    # precompute fallback max_dates if no planned exit date column exists.
-    global_exit_col = _resolve_col(
-        result, ("quote_date_exit", "quote_date_exit_leg1", "exit_date")
-    )
-    precomputed_max_dates = None
-    if global_exit_col is None:
-        available_cols = [c for c in contract_cols if c in data.columns]
-        precomputed_max_dates = (
-            data.groupby(available_cols, observed=True)["quote_date"]
-            .max()
-            .reset_index()
-            .rename(columns={"quote_date": "_max_date"})
-        )
+    # Resolve per-leg columns upfront so we can pre-filter & deduplicate the
+    # raw chain ONCE across all legs instead of N times.
+    leg_col_specs = []
+    all_exps = []
+    all_strikes = []
+    all_entry_mins = []
+    all_exit_maxs = []
+    all_have_planned_exit = True
+    all_have_strikes = True
 
-    # Build per-leg intermediate DataFrames
-    leg_intermediates = []
     for idx in range(1, n_legs + 1):
-        leg = leg_def[idx - 1]
-        side_value = leg[0].value
-        quantity = _get_leg_quantity(leg)
-        multiplier = side_value * quantity
-
         exp_col = _resolve_col(result, (f"expiration_leg{idx}", "expiration"))
         entry_col_name = _resolve_col(
             result,
@@ -211,6 +274,80 @@ def _apply_multi_leg_exits(
             result.drop(columns=["_trade_id"], inplace=True)
             return result
 
+        leg_col_specs.append(
+            (exp_col, entry_col_name, exit_col_name, opt_type_col, strike_col)
+        )
+        all_exps.append(result[exp_col].unique())
+        all_entry_mins.append(result[entry_col_name].min())
+        if strike_col is not None:
+            all_strikes.append(result[strike_col].unique())
+        else:
+            all_have_strikes = False
+        if exit_col_name is not None:
+            all_exit_maxs.append(result[exit_col_name].max())
+        else:
+            all_have_planned_exit = False
+
+    symbols = (
+        result["underlying_symbol"].unique()
+        if "underlying_symbol" in result.columns
+        else None
+    )
+    expirations = np.unique(np.concatenate(all_exps)) if all_exps else None
+    strikes = (
+        np.unique(np.concatenate(all_strikes))
+        if all_have_strikes and all_strikes
+        else None
+    )
+    min_date = min(all_entry_mins) if all_have_planned_exit and all_entry_mins else None
+    max_date = max(all_exit_maxs) if all_have_planned_exit and all_exit_maxs else None
+
+    prepared_data = _prepare_chain_for_exits(
+        data,
+        contract_cols,
+        symbols=symbols,
+        expirations=expirations,
+        strikes=strikes,
+        min_date=min_date,
+        max_date=max_date,
+    )
+    if prepared_data.empty:
+        result.drop(columns=["_trade_id"], inplace=True)
+        return result
+
+    # Determine whether trades already carry a planned exit date column; only
+    # precompute fallback max_dates if no planned exit date column exists.
+    global_exit_col = _resolve_col(
+        result, ("quote_date_exit", "quote_date_exit_leg1", "exit_date")
+    )
+    precomputed_max_dates = None
+    if global_exit_col is None:
+        available_cols = [c for c in contract_cols if c in prepared_data.columns]
+        precomputed_max_dates = (
+            prepared_data.groupby(available_cols, observed=True)["quote_date"]
+            .max()
+            .reset_index()
+            .rename(columns={"quote_date": "_max_date"})
+        )
+
+    # Split prepared_data by option_type so each leg merges against only its side
+    prepared_by_type: Dict[Any, pd.DataFrame] = {}
+    if "option_type" in prepared_data.columns:
+        for ot, grp in prepared_data.groupby("option_type", sort=False):
+            prepared_by_type[ot] = grp
+
+    # Build per-leg intermediate DataFrames
+    leg_intermediates = []
+    for idx in range(1, n_legs + 1):
+        leg = leg_def[idx - 1]
+        side_value = leg[0].value
+        quantity = _get_leg_quantity(leg)
+        multiplier = side_value * quantity
+
+        exp_col, entry_col_name, exit_col_name, opt_type_col, strike_col = (
+            leg_col_specs[idx - 1]
+        )
+
         # Build a clean lookup DataFrame with generic contract column names
         trades_lookup = pd.DataFrame(
             {
@@ -220,8 +357,14 @@ def _apply_multi_leg_exits(
                 "quote_date_entry": result[entry_col_name].values,
             }
         )
+        leg_prepared = prepared_data
         if opt_type_col is not None:
-            trades_lookup["option_type"] = result[opt_type_col].values
+            ot_vals = result[opt_type_col].values
+            trades_lookup["option_type"] = ot_vals
+            if prepared_by_type:
+                unique_ots = pd.unique(ot_vals)
+                if len(unique_ots) == 1 and unique_ots[0] in prepared_by_type:
+                    leg_prepared = prepared_by_type[unique_ots[0]]
         if strike_col is not None:
             trades_lookup["strike"] = result[strike_col].values
         if exit_col_name is not None:
@@ -234,6 +377,7 @@ def _apply_multi_leg_exits(
             "quote_date_entry",
             exit_date_col="_planned_exit_date" if exit_col_name is not None else None,
             max_dates=precomputed_max_dates,
+            prepared_data=leg_prepared,
         )
 
         if intermediates.empty:
@@ -303,7 +447,12 @@ def _apply_multi_leg_exits(
 
     if not triggered.empty:
         result = _replace_exits_multi_leg(
-            result, triggered, data, leg_def, params or {}
+            result,
+            triggered,
+            data,
+            leg_def,
+            params or {},
+            prepared_data=prepared_data,
         )
 
     result.drop(columns=["_trade_id"], inplace=True)
@@ -317,6 +466,7 @@ def _get_intermediate_snapshots(
     entry_date_col: str,
     exit_date_col: Optional[str] = None,
     max_dates: Optional[pd.DataFrame] = None,
+    prepared_data: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """Extract intermediate quotes strictly between entry and planned exit dates.
 
@@ -330,6 +480,8 @@ def _get_intermediate_snapshots(
             intermediate quotes strictly before this date are considered.
         max_dates: Fallback pre-computed max quote_date per contract group when
             *exit_date_col* is unavailable.
+        prepared_data: Optional pre-filtered, deduplicated chain with ``_mid``
+            already computed (from ``_prepare_chain_for_exits``).
 
     Returns:
         DataFrame with _trade_id, quote_date, and _mid (midpoint price)
@@ -344,33 +496,43 @@ def _get_intermediate_snapshots(
 
     use_planned_exit = exit_date_col is not None and exit_date_col in trades.columns
     extra_cols = [entry_date_col] + ([exit_date_col] if use_planned_exit else [])
-    trade_contracts = trades[["_trade_id"] + extra_cols + available_cols].copy()
+    trade_contracts = trades[["_trade_id"] + extra_cols + available_cols]
 
-    # Pre-filter raw chain to traded expirations/symbols before joining
-    data_subset = data
-    if "expiration" in available_cols and "expiration" in data_subset.columns:
-        data_subset = data_subset[
-            data_subset["expiration"].isin(trade_contracts["expiration"].unique())
-        ]
-    if (
-        "underlying_symbol" in available_cols
-        and "underlying_symbol" in data_subset.columns
-    ):
-        data_subset = data_subset[
-            data_subset["underlying_symbol"].isin(
-                trade_contracts["underlying_symbol"].unique()
-            )
-        ]
+    if prepared_data is not None:
+        if prepared_data.empty:
+            return pd.DataFrame(columns=["_trade_id", "quote_date", "_mid"])
+        join_data_cols = list(dict.fromkeys(available_cols + ["quote_date", "_mid"]))
+        merged = prepared_data[join_data_cols].merge(
+            trade_contracts, on=available_cols, how="inner"
+        )
+    else:
+        # Pre-filter raw chain to traded expirations/symbols before joining
+        data_subset = data
+        if "expiration" in available_cols and "expiration" in data_subset.columns:
+            data_subset = data_subset[
+                data_subset["expiration"].isin(trade_contracts["expiration"].unique())
+            ]
+        if (
+            "underlying_symbol" in available_cols
+            and "underlying_symbol" in data_subset.columns
+        ):
+            data_subset = data_subset[
+                data_subset["underlying_symbol"].isin(
+                    trade_contracts["underlying_symbol"].unique()
+                )
+            ]
 
-    if data_subset.empty:
-        return pd.DataFrame(columns=["_trade_id", "quote_date", "_mid"])
+        if data_subset.empty:
+            return pd.DataFrame(columns=["_trade_id", "quote_date", "_mid"])
 
-    keep_data_cols = list(dict.fromkeys(available_cols + ["quote_date", "bid", "ask"]))
-    dedup_keys = list(dict.fromkeys(available_cols + ["quote_date"]))
-    deduped_data = data_subset[keep_data_cols].drop_duplicates(
-        subset=dedup_keys, keep="first"
-    )
-    merged = deduped_data.merge(trade_contracts, on=available_cols, how="inner")
+        keep_data_cols = list(
+            dict.fromkeys(available_cols + ["quote_date", "bid", "ask"])
+        )
+        dedup_keys = list(dict.fromkeys(available_cols + ["quote_date"]))
+        deduped_data = data_subset[keep_data_cols].drop_duplicates(
+            subset=dedup_keys, keep="first"
+        )
+        merged = deduped_data.merge(trade_contracts, on=available_cols, how="inner")
 
     if merged.empty:
         return pd.DataFrame(columns=["_trade_id", "quote_date", "_mid"])
@@ -397,10 +559,11 @@ def _get_intermediate_snapshots(
     if merged.empty:
         return pd.DataFrame(columns=["_trade_id", "quote_date", "_mid"])
 
-    # Compute midpoint
-    merged["_mid"] = (
-        merged["bid"].astype("float64") + merged["ask"].astype("float64")
-    ) / 2
+    # Compute midpoint only if not already precomputed
+    if "_mid" not in merged.columns:
+        merged["_mid"] = (
+            merged["bid"].astype("float64") + merged["ask"].astype("float64")
+        ) / 2
 
     return merged[["_trade_id", "quote_date", "_mid"]].reset_index(drop=True)
 
@@ -476,6 +639,7 @@ def _replace_exits_single_leg(
     data: pd.DataFrame,
     side_value: int,
     params: Dict[str, Any],
+    prepared_data: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """Replace exit data for triggered single-leg trades.
 
@@ -504,11 +668,19 @@ def _replace_exits_single_leg(
     data_exit_keys = ["quote_date"] + data_merge_cols
     exit_price_cols = ["bid", "ask"] + (["volume"] if "volume" in data.columns else [])
 
-    # Pre-filter raw chain to triggered exit dates before deduplicating
     trig_dates = lookup["quote_date"].unique()
-    data_exit = data.loc[
-        data["quote_date"].isin(trig_dates), data_exit_keys + exit_price_cols
-    ].drop_duplicates(subset=data_exit_keys, keep="first")
+    if prepared_data is not None and all(
+        c in prepared_data.columns for c in data_exit_keys + exit_price_cols
+    ):
+        data_exit = prepared_data.loc[
+            prepared_data["quote_date"].isin(trig_dates),
+            data_exit_keys + exit_price_cols,
+        ]
+    else:
+        # Pre-filter raw chain to triggered exit dates before deduplicating
+        data_exit = data.loc[
+            data["quote_date"].isin(trig_dates), data_exit_keys + exit_price_cols
+        ].drop_duplicates(subset=data_exit_keys, keep="first")
 
     lookup = lookup.merge(data_exit, on=data_exit_keys, how="inner")
 
@@ -563,6 +735,7 @@ def _replace_exits_multi_leg(
     data: pd.DataFrame,
     leg_def: List[Tuple],
     params: Dict[str, Any],
+    prepared_data: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """Replace exit data for triggered multi-leg trades (including straddles and calendars)."""
     n_legs = len(leg_def)
@@ -604,9 +777,14 @@ def _replace_exits_multi_leg(
         merge_cols + ["bid", "ask"] + (["volume"] if "volume" in data.columns else [])
     )
     trig_dates = lookup["_exit_quote_date"].unique()
-    data_merge = data.loc[
-        data["quote_date"].isin(trig_dates), data_cols
-    ].drop_duplicates(subset=merge_cols, keep="first")
+    if prepared_data is not None and all(c in prepared_data.columns for c in data_cols):
+        data_merge = prepared_data.loc[
+            prepared_data["quote_date"].isin(trig_dates), data_cols
+        ]
+    else:
+        data_merge = data.loc[
+            data["quote_date"].isin(trig_dates), data_cols
+        ].drop_duplicates(subset=merge_cols, keep="first")
 
     if data_merge.empty:
         return result

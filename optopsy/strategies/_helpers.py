@@ -19,9 +19,9 @@ import pandas as pd
 
 from ..checks import _run_checks
 from ..core import (
+    _normalize_input_data,
     _process_calendar_strategy,
     _process_strategy,
-    _widen_numeric_columns,
 )
 from ..definitions import (
     calendar_spread_external_cols,
@@ -490,11 +490,7 @@ def _covered_with_stock(
     _reject_unsupported_stock_early_exits(params)
 
     # --- evaluate the option leg ---
-    data = data.copy()
-    data["quote_date"] = normalize_dates(data["quote_date"])
-    data["expiration"] = normalize_dates(data["expiration"])
-    data["option_type"] = data["option_type"].str.lower()
-    _widen_numeric_columns(data)
+    data = _normalize_input_data(data)
 
     delta_target = params["leg1_delta"]
     leg_data = option_filter(data)
@@ -661,11 +657,7 @@ def _collar_with_stock(
     _reject_unsupported_stock_early_exits(params)
 
     # --- evaluate the option legs via 2-leg spread pipeline ---
-    data = data.copy()
-    data["quote_date"] = normalize_dates(data["quote_date"])
-    data["expiration"] = normalize_dates(data["expiration"])
-    data["option_type"] = data["option_type"].str.lower()
-    _widen_numeric_columns(data)
+    data = _normalize_input_data(data)
 
     select_closest_exit = params["exit_dte_tolerance"] == 0
 

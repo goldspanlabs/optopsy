@@ -77,37 +77,15 @@ def _get_exits(
     return exits
 
 
-def _match_entries_exits(
-    entries: pd.DataFrame, data: pd.DataFrame, **kwargs: Any
+def _merge_entries_with_exits(
+    entries: pd.DataFrame,
+    exits: pd.DataFrame,
+    *,
+    exit_dte: int,
+    exit_dte_tolerance: int = 0,
+    select_closest_exit: bool = True,
 ) -> pd.DataFrame:
-    """Match filtered entries with exit rows, compute midpoint prices, and select output columns."""
-    entry_dates = kwargs.get("entry_dates")
-    exit_dates = kwargs.get("exit_dates")
-    exit_dte = kwargs["exit_dte"]
-    exit_dte_tolerance = kwargs.get("exit_dte_tolerance", 0)
-    select_closest_exit = kwargs.get("select_closest_exit", True)
-
-    if entry_dates is not None:
-        entries = _apply_signal_filter(entries, entry_dates)
-
-    # Filter exit candidates by exit_dates BEFORE tolerance selection so that
-    # a valid signal date within exit_dte_tolerance is not shadowed by a closer
-    # non-signal date.
-    exit_candidates = data
-    if exit_dates is not None:
-        exit_candidates = _apply_signal_filter(exit_candidates, exit_dates)
-
-    # When exit_dte_tolerance > 0, retain all eligible exit candidates during
-    # the merge so _remove_invalid_evaluated_options (dte_exit < dte_entry)
-    # runs BEFORE selecting the closest exit per entry. Otherwise a globally
-    # closer exit at dte_exit >= dte_entry would shadow a valid post-entry exit.
-    exits = _get_exits(
-        exit_candidates,
-        exit_dte,
-        exit_dte_tolerance,
-        select_closest=False if exit_dte_tolerance > 0 else select_closest_exit,
-    )
-
+    """Merge filtered entries with precomputed exit rows and select output columns."""
     merge_cols = ["underlying_symbol", "option_type", "expiration", "strike"]
 
     result = (
@@ -150,6 +128,119 @@ def _match_entries_exits(
     return result[output_cols]
 
 
+def _match_entries_exits(
+    entries: pd.DataFrame, data: pd.DataFrame, **kwargs: Any
+) -> pd.DataFrame:
+    """Match filtered entries with exit rows, compute midpoint prices, and select output columns."""
+    entry_dates = kwargs.get("entry_dates")
+    exit_dates = kwargs.get("exit_dates")
+    exit_dte = kwargs["exit_dte"]
+    exit_dte_tolerance = kwargs.get("exit_dte_tolerance", 0)
+    select_closest_exit = kwargs.get("select_closest_exit", True)
+
+    if entry_dates is not None:
+        entries = _apply_signal_filter(entries, entry_dates)
+
+    # Filter exit candidates by exit_dates BEFORE tolerance selection so that
+    # a valid signal date within exit_dte_tolerance is not shadowed by a closer
+    # non-signal date.
+    exit_candidates = data
+    if exit_dates is not None:
+        exit_candidates = _apply_signal_filter(exit_candidates, exit_dates)
+
+    # When exit_dte_tolerance > 0, retain all eligible exit candidates during
+    # the merge so _remove_invalid_evaluated_options (dte_exit < dte_entry)
+    # runs BEFORE selecting the closest exit per entry. Otherwise a globally
+    # closer exit at dte_exit >= dte_entry would shadow a valid post-entry exit.
+    exits = _get_exits(
+        exit_candidates,
+        exit_dte,
+        exit_dte_tolerance,
+        select_closest=False if exit_dte_tolerance > 0 else select_closest_exit,
+    )
+
+    return _merge_entries_with_exits(
+        entries,
+        exits,
+        exit_dte=exit_dte,
+        exit_dte_tolerance=exit_dte_tolerance,
+        select_closest_exit=select_closest_exit,
+    )
+
+
+def _prepare_leg_pool(
+    data: pd.DataFrame,
+    *,
+    max_entry_dte: int,
+    exit_dte: int,
+    exit_dte_tolerance: int = 0,
+    min_bid_ask: float,
+    entry_dates: pd.DataFrame | None = None,
+    exit_dates: pd.DataFrame | None = None,
+    select_closest_exit: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Precompute entry candidate pool and exit rows once per option-type pool.
+
+    Avoids recomputing DTE, DTE trimming, min_bid_ask filtering, signal date
+    filtering, and exit deduplication for every leg in multi-leg strategies.
+    """
+    lower_dte = max(0, exit_dte - exit_dte_tolerance)
+    with_dte = data if "dte" in data.columns else _assign_dte(data)
+    trimmed = _trim(with_dte, "dte", lower_dte, max_entry_dte)
+
+    # Entries must still be at or above exit_dte even when data retains lower
+    # DTE rows for exit_dte_tolerance matching.
+    entry_pool = _remove_min_bid_ask(_ltrim(trimmed, "dte", exit_dte), min_bid_ask)
+    if entry_dates is not None and not entry_pool.empty:
+        entry_pool = _apply_signal_filter(entry_pool, entry_dates)
+
+    exit_candidates = trimmed
+    if exit_dates is not None and not exit_candidates.empty:
+        exit_candidates = _apply_signal_filter(exit_candidates, exit_dates)
+
+    exits = _get_exits(
+        exit_candidates,
+        exit_dte,
+        exit_dte_tolerance,
+        select_closest=False if exit_dte_tolerance > 0 else select_closest_exit,
+    )
+    return entry_pool, exits
+
+
+def _evaluate_prepared_leg(
+    entry_pool: pd.DataFrame,
+    exits: pd.DataFrame,
+    *,
+    delta_target: float,
+    delta_range_min: float,
+    delta_range_max: float,
+    dte_interval: int,
+    max_entry_dte: int,
+    exit_dte: int,
+    exit_dte_tolerance: int = 0,
+    delta_interval: float = 0.05,
+    select_closest_exit: bool = True,
+) -> pd.DataFrame:
+    """Evaluate a single leg from precomputed entry pool and exit rows."""
+    entries = _select_closest_delta(
+        entry_pool,
+        delta_target,
+        delta_range_min,
+        delta_range_max,
+    )
+    return (
+        _merge_entries_with_exits(
+            entries,
+            exits,
+            exit_dte=exit_dte,
+            exit_dte_tolerance=exit_dte_tolerance,
+            select_closest_exit=select_closest_exit,
+        )
+        .pipe(_cut_options_by_dte, dte_interval, max_entry_dte)
+        .pipe(_cut_options_by_delta, delta_interval)
+    )
+
+
 def _evaluate_options(data: pd.DataFrame, **kwargs: Any) -> pd.DataFrame:
     """
     Evaluate options by filtering and selecting entries via delta targeting.
@@ -179,21 +270,70 @@ def _evaluate_all_options(data: pd.DataFrame, **kwargs: Any) -> pd.DataFrame:
     """
     exit_dte = kwargs["exit_dte"]
     exit_dte_tolerance = kwargs.get("exit_dte_tolerance", 0)
-    lower_dte = max(0, exit_dte - exit_dte_tolerance)
-    return (
-        data.pipe(_assign_dte)
-        .pipe(_trim, "dte", lower_dte, kwargs["max_entry_dte"])
-        .pipe(_evaluate_options, **kwargs)
-        .pipe(_cut_options_by_dte, kwargs["dte_interval"], kwargs["max_entry_dte"])
-        .pipe(_cut_options_by_delta, kwargs.get("delta_interval", 0.05))
+    select_closest_exit = kwargs.get("select_closest_exit", True)
+    entry_pool, exits = _prepare_leg_pool(
+        data,
+        max_entry_dte=kwargs["max_entry_dte"],
+        exit_dte=exit_dte,
+        exit_dte_tolerance=exit_dte_tolerance,
+        min_bid_ask=kwargs["min_bid_ask"],
+        entry_dates=kwargs.get("entry_dates"),
+        exit_dates=kwargs.get("exit_dates"),
+        select_closest_exit=select_closest_exit,
     )
+    return _evaluate_prepared_leg(
+        entry_pool,
+        exits,
+        delta_target=kwargs["delta_target"],
+        delta_range_min=kwargs["delta_range_min"],
+        delta_range_max=kwargs["delta_range_max"],
+        dte_interval=kwargs["dte_interval"],
+        max_entry_dte=kwargs["max_entry_dte"],
+        exit_dte=exit_dte,
+        exit_dte_tolerance=exit_dte_tolerance,
+        delta_interval=kwargs.get("delta_interval", 0.05),
+        select_closest_exit=select_closest_exit,
+    )
+
+
+def _normalize_option_type(series: pd.Series) -> pd.Series:
+    """Lowercase option_type values without per-row Python string ops when already lowercase."""
+    if series.empty:
+        return series
+    uniques = series.unique()
+    mapping: dict[Any, Any] = {}
+    needs_change = False
+    for v in uniques:
+        if isinstance(v, str):
+            low = v.lower()
+            if low != v:
+                needs_change = True
+            mapping[v] = low
+    if not needs_change:
+        return series
+    return series.map(mapping)
+
+
+def _filter_option_type(data: pd.DataFrame, prefix: str) -> pd.DataFrame:
+    """Filter dataframe by option_type leading character without per-row Python slicing."""
+    col = data["option_type"]
+    if col.empty:
+        return data.iloc[:0]
+    matching = [
+        v for v in col.unique() if isinstance(v, str) and len(v) > 0 and v[0] == prefix
+    ]
+    if not matching:
+        return data.iloc[:0]
+    if len(matching) == 1:
+        return data[col == matching[0]]
+    return data[col.isin(matching)]
 
 
 def _calls(data: pd.DataFrame) -> pd.DataFrame:
     """Filter dataframe for call options only."""
-    return data[data["option_type"].str[0] == "c"]
+    return _filter_option_type(data, "c")
 
 
 def _puts(data: pd.DataFrame) -> pd.DataFrame:
     """Filter dataframe for put options only."""
-    return data[data["option_type"].str[0] == "p"]
+    return _filter_option_type(data, "p")
