@@ -34,6 +34,29 @@ Test the trade before the trade tests you. Optopsy runs your option strategies t
 - **Smart Caching** - Automatic local caching of fetched data with gap detection for efficient re-fetches
 - **Plugin System** - Extend with custom strategies, signals, and data providers via entry points
 
+## Performance
+
+Optopsy's strategy engine, early-exit scanner, and trade simulator are vectorized with Pandas and NumPy. In synthetic benchmarks (Python 3.12, 2 vCPU), a 40-strategy raw sweep on 1M rows achieved **~1.3M–2.9M rows/sec** (with early-exit and 3M-row workloads around **~1.1M–2.6M rows/sec**), scaling roughly linearly across the tested sizes with observed peak RSS around **~1.6×–2.1×** the input DataFrame size. Actual timings and memory usage depend on hardware, chain density, and strategy parameters (such as `exit_dte_tolerance` or early exits).
+
+Synthetic chain dimensions tested (all with 10 weekly expirations and both calls/puts):
+- **100k rows:** 1 symbol × 100 trading days × 50 strikes
+- **500k rows:** 1 symbol × 250 trading days × 100 strikes
+- **1M rows:** 2 symbols × 250 trading days × 100 strikes (1M-row 40-strategy sweep used 1 symbol × 500 trading days × 100 strikes)
+- **3M rows:** 3 symbols × 500 trading days × 100 strikes
+
+| Workload | 100k rows | 500k rows | 1M rows | 3M rows |
+|---|---:|---:|---:|---:|
+| `short_puts` (1-leg, raw) | 61 ms | 187 ms | 351 ms | 1.23 s |
+| `long_call_spread` (2-leg, raw) | 83 ms | 225 ms | 411 ms | 1.14 s |
+| `long_call_calendar` (cross-exp, raw) | 86 ms | 245 ms | 453 ms | 1.26 s |
+| `iron_condor` (4-leg, raw) | 154 ms | 416 ms | 863 ms | 2.37 s |
+| `iron_condor` (4-leg, grouped stats) | 197 ms | 443 ms | 761 ms | 2.07 s |
+| `iron_condor` + early exits (`stop_loss`/`take_profit`) | 257 ms | 568 ms | 966 ms | 2.74 s |
+| `simulate(iron_condor)` (full equity curve & risk metrics) | 200 ms | 435 ms | 754 ms | 2.46 s |
+| `signal_dates(iv_rank_above)` | 72 ms | 269 ms | 497 ms | 1.48 s |
+
+Observed peak RSS was **361 MB** across the 1M-row 40-strategy sweep (175 MB DataFrame) and **817 MB** through the 3M-row scaling workloads (525 MB DataFrame).
+
 ## Installation
 
 ```bash
