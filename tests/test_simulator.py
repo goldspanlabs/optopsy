@@ -1879,3 +1879,30 @@ class TestSimulateEarlyExits:
         )
         exp_date = pd.Timestamp("2018-01-31")
         assert result.equity_curve.index[0] < exp_date
+
+
+def test_explicit_short_strategy_contract():
+    from functools import partial
+
+    from optopsy.strategy_specs import StrategySpec
+
+    def renamed_short(data, **kwargs):
+        return op.short_puts(data, **kwargs)
+
+    data = _make_standard_data("up")
+    expected = simulate(data, op.short_puts)
+    actual = simulate(
+        data, partial(StrategySpec("custom", renamed_short, unsigned_short=True))
+    )
+    pd.testing.assert_frame_equal(actual.trade_log, expected.trade_log)
+    assert (actual.trade_log.entry_cost < 0).all()
+
+
+def test_builtin_contracts_use_identity():
+    from optopsy.strategy_specs import resolve_strategy_spec
+
+    def short_puts(data, **kwargs):
+        return op.long_puts(data, **kwargs)
+
+    assert resolve_strategy_spec(short_puts) is None
+    assert resolve_strategy_spec(op.short_puts).unsigned_short

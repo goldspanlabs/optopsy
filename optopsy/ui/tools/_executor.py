@@ -22,12 +22,13 @@ from typing import Any
 
 import pandas as pd
 
+from optopsy.strategy_specs import get_strategy_specs
+
 from ..providers import get_provider_for_tool
 from ._helpers import (
     ToolResult,
     _df_to_markdown,
 )
-from ._schemas import STRATEGY_NAMES
 
 _log = logging.getLogger(__name__)
 
@@ -94,14 +95,11 @@ def _fmt_pf(value: float) -> str:
 
 
 # Minimum distinct strikes per quote_date needed for multi-leg strategies.
-_STRIKE_THRESHOLDS: dict[str, int] = {
-    name: (3 if "butterfly" in name else 4 if "condor" in name else 2)
-    for name in STRATEGY_NAMES
-    if "butterfly" in name
-    or "condor" in name
-    or "spread" in name
-    or "straddle" in name
-    or "strangle" in name
+
+_STRIKE_THRESHOLDS = {
+    spec.name: spec.minimum_strikes
+    for spec in get_strategy_specs()
+    if spec.minimum_strikes > 1
 }
 
 
