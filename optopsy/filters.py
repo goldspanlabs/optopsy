@@ -75,7 +75,7 @@ def _apply_signal_filter(
         Filtered DataFrame
     """
     keys = valid_dates[["underlying_symbol", "quote_date"]].copy()
-    keys["quote_date"] = normalize_dates(pd.to_datetime(keys["quote_date"]))
+    keys["quote_date"] = normalize_dates(keys["quote_date"])
     keys = keys.drop_duplicates(subset=["underlying_symbol", "quote_date"])
     if date_col != "quote_date":
         keys = keys.rename(columns={"quote_date": date_col})
@@ -91,24 +91,25 @@ def _select_closest_delta(
     then picks the single closest-to-target row per
     (underlying_symbol, quote_date, expiration, option_type) group.
     """
-    # Reset index so duplicate input index labels cannot cause .loc[idx] to
-    # return multiple rows per group.
-    data = data.reset_index(drop=True)
-    data["_abs_delta"] = data["delta"].abs()
-    data = data.loc[
-        (data["_abs_delta"] >= delta_min) & (data["_abs_delta"] <= delta_max)
-    ]
-
     if data.empty:
-        return data.drop(columns=["_abs_delta"])
+        return data
 
-    data["_delta_diff"] = (data["_abs_delta"] - target).abs()
+    abs_delta = np.abs(data["delta"].to_numpy(dtype=np.float64, na_value=np.nan))
+    mask = (abs_delta >= delta_min) & (abs_delta <= delta_max)
+    if not mask.any():
+        return data.iloc[:0]
+
+    filtered = data.loc[mask]
+    delta_diff = np.abs(abs_delta[mask] - target)
     group_cols = ["underlying_symbol", "quote_date", "expiration", "option_type"]
-    # Sort by strike first so idxmin() deterministically picks lowest strike on ties
-    data = data.sort_values("strike", kind="mergesort")
-    idx = data.groupby(group_cols, observed=True)["_delta_diff"].idxmin()
-    result = data.loc[idx].drop(columns=["_abs_delta", "_delta_diff"])
-    return result
+
+    # Sort only a 1D strike array (not the entire multi-column DataFrame) so
+    # idxmin() deterministically picks the lowest strike on equidistant ties.
+    order = filtered["strike"].to_numpy().argsort(kind="mergesort")
+    keys = pd.DataFrame({c: filtered[c].to_numpy()[order] for c in group_cols})
+    keys["_delta_diff"] = delta_diff[order]
+    pos_idx = keys.groupby(group_cols, observed=True)["_delta_diff"].idxmin().to_numpy()
+    return filtered.iloc[order[pos_idx]]
 
 
 def _cut_options_by_dte(

@@ -38,16 +38,31 @@ def _compute_atm_iv(options_data: pd.DataFrame) -> pd.DataFrame:
         "quote_date",
         "implied_volatility",
     ]
-    df = options_data.dropna(
-        subset=["implied_volatility", "strike", price_col]
-    ).reset_index(drop=True)
+    keep_cols = [
+        "underlying_symbol",
+        "quote_date",
+        "strike",
+        "implied_volatility",
+        price_col,
+    ]
+    if "expiration" in options_data.columns:
+        keep_cols.append("expiration")
+    df = (
+        options_data[keep_cols]
+        .dropna(subset=["implied_volatility", "strike", price_col])
+        .reset_index(drop=True)
+    )
     if df.empty:
         return pd.DataFrame(columns=_empty_cols)
 
-    df["quote_date"] = normalize_dates(pd.to_datetime(df["quote_date"]))
+    norm_qd = normalize_dates(df["quote_date"])
+    if norm_qd is not df["quote_date"]:
+        df["quote_date"] = norm_qd
 
     if "expiration" in df.columns:
-        df["expiration"] = normalize_dates(pd.to_datetime(df["expiration"]))
+        norm_exp = normalize_dates(df["expiration"])
+        if norm_exp is not df["expiration"]:
+            df["expiration"] = norm_exp
         df["_dte"] = (df["expiration"] - df["quote_date"]).dt.days
         df = df[df["_dte"] > 0]
         if df.empty:
@@ -109,7 +124,7 @@ def _iv_rank_signal(threshold: float, window: int, compare_op) -> SignalFunc:
                 [atm_iv["underlying_symbol"], atm_iv["quote_date"]]
             ),
         )
-        norm_dates = normalize_dates(pd.to_datetime(data["quote_date"]))
+        norm_dates = normalize_dates(data["quote_date"])
         keys = pd.MultiIndex.from_arrays([data["underlying_symbol"], norm_dates])
         iv_rank_for_rows = pd.Series(rank_lookup.reindex(keys).values, index=data.index)
         return compare_op(iv_rank_for_rows, threshold).fillna(False)

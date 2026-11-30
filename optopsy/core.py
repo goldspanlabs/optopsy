@@ -45,7 +45,7 @@ from .evaluation import (
     _puts,
 )
 from .exits import _apply_early_exits
-from .filters import _apply_signal_filter
+from .filters import _apply_signal_filter, _cut_options_by_delta, _cut_options_by_dte
 from .output import _format_calendar_output, _format_output
 from .pricing import (
     _assign_profit,
@@ -317,6 +317,7 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
                 exit_dte_tolerance=params["exit_dte_tolerance"],
                 delta_interval=params["delta_interval"],
                 select_closest_exit=select_closest_exit,
+                cut_intervals=False,
             )
         else:
             leg_data = option_filter(data_with_dte)
@@ -361,9 +362,11 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
         )
     else:
         if not join_on:
-            join_on = ["underlying_symbol", "expiration", "dte_entry", "dte_range"]
+            join_on = ["underlying_symbol", "expiration", "dte_entry"]
         else:
-            join_on = list(join_on)
+            # dte_entry uniquely determines dte_range; dropping dte_range from
+            # join_on avoids expensive Categorical/IntervalIndex merges across legs.
+            join_on = [c for c in join_on if c != "dte_range"]
         # Ensure all legs close on the same quote_date_exit (prevents merging
         # mismatched exit dates when exit_dte_tolerance > 0).
         if "quote_date_exit" not in join_on and all(
@@ -427,6 +430,29 @@ def _process_strategy(data: pd.DataFrame, **context: Any) -> pd.DataFrame:
         or params.get("max_hold_days") is not None
     ):
         result = _apply_early_exits(result, data, leg_def, params)
+
+    # Compute interval bin columns once on the final result only when required
+    # (skips pd.cut() overhead completely for raw=True / simulate() when unused).
+    need_dte_range = (not params["raw"]) or ("dte_range" in context["internal_cols"])
+    if need_dte_range and "dte_range" not in result.columns:
+        result = _cut_options_by_dte(
+            result, params["dte_interval"], params["max_entry_dte"]
+        )
+    if not params["raw"]:
+        delta_interval = params["delta_interval"]
+        if len(leg_def) == 1:
+            if "delta_range" not in result.columns:
+                result = _cut_options_by_delta(result, delta_interval)
+        else:
+            for idx in range(1, len(leg_def) + 1):
+                out_col = f"delta_range_leg{idx}"
+                if out_col not in result.columns:
+                    result = _cut_options_by_delta(
+                        result,
+                        delta_interval,
+                        col=f"delta_entry_leg{idx}",
+                        out_col=out_col,
+                    )
 
     return _format_output(
         result,

@@ -91,8 +91,8 @@ def _standardize_cols(
 def _infer_date_cols(data: pd.DataFrame) -> pd.DataFrame:
     """Convert date columns to tz-naive, date-only datetime without mutating the caller's DataFrame."""
     return data.assign(
-        expiration=normalize_dates(pd.to_datetime(data["expiration"])),
-        quote_date=normalize_dates(pd.to_datetime(data["quote_date"])),
+        expiration=normalize_dates(data["expiration"]),
+        quote_date=normalize_dates(data["quote_date"]),
     )
 
 
