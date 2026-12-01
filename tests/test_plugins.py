@@ -405,3 +405,39 @@ def test_only_first_auth_plugin_used():
 
     assert result["type"] == "password"
     assert result["callback"] is _fake_password_cb
+
+
+def test_typed_tools_are_cached_and_isolated():
+    from pydantic import BaseModel
+
+    from optopsy.plugins import ToolDefinition, ToolRegistration
+
+    class Arguments(BaseModel):
+        value: int
+
+    handler = MagicMock()
+    registrar = MagicMock(
+        return_value=ToolRegistration(
+            (ToolDefinition("typed", handler, Arguments, "Typed tool"),)
+        )
+    )
+    ep = _make_ep("typed", registrar)
+    with patch("importlib.metadata.entry_points", return_value=[ep]):
+        first = get_plugin_tools()
+        first[0]["schemas"][0]["function"]["name"] = "changed"
+        second = get_plugin_tools()
+    registrar.assert_called_once()
+    assert second[0]["schemas"][0]["function"]["name"] == "typed"
+    assert second[0]["models"]["typed"] is Arguments
+
+
+def test_duplicate_typed_tool_names_are_rejected(caplog):
+    from pydantic import BaseModel
+
+    from optopsy.plugins import ToolDefinition, ToolRegistration
+
+    tool = ToolDefinition("duplicate", lambda *args: None, BaseModel, "Test")
+    ep = _make_ep("duplicate", lambda: ToolRegistration((tool, tool)))
+    with patch("importlib.metadata.entry_points", return_value=[ep]):
+        assert get_plugin_tools() == []
+    assert "Plugin tool registrar failed" in caplog.text
