@@ -12,7 +12,7 @@ import logging
 from typing import Any
 
 import optopsy.signals as _signals
-from optopsy.plugins import get_plugin_signals, get_plugin_strategies, get_plugin_tools
+from optopsy.plugins import get_plugin_signals, get_plugin_strategies
 from optopsy.strategy_specs import get_strategy_specs
 
 from ..providers import get_all_provider_tool_schemas
@@ -674,7 +674,7 @@ def get_tool_schemas() -> list[dict]:
 
     tools = []
     for tool_name, model_cls in TOOL_ARG_MODELS.items():
-        if tool_name in _PROVIDER_TOOLS:
+        if tool_name in _PROVIDER_TOOLS or tool_name not in _TOOL_DESCRIPTIONS:
             continue
         description = _TOOL_DESCRIPTIONS.get(tool_name, f"Execute {tool_name}")
         # Prepend dynamic strategy list to run_strategy description
@@ -699,26 +699,21 @@ def get_tool_schemas() -> list[dict]:
     # Data provider tools (only added when API keys are configured)
     tools.extend(get_all_provider_tool_schemas())
 
-    # Plugin tools
-    for reg in get_plugin_tools():
-        try:
-            schemas = reg.get("schemas", [])
-            descriptions = reg.get("descriptions", {}) or {}
-            if descriptions:
-                for schema in schemas:
-                    function_def = schema.get("function")
-                    if not isinstance(function_def, dict):
-                        continue
-                    name = function_def.get("name")
-                    if (
-                        name
-                        and not function_def.get("description")
-                        and name in descriptions
-                    ):
-                        function_def["description"] = descriptions[name]
-            tools.extend(schemas)
-            _TOOL_DESCRIPTIONS.update(descriptions)
-        except Exception:
-            _log.warning("Failed to process plugin tool registration", exc_info=True)
-
+    tools.extend(
+        contract.schema for contract in get_plugin_tool_contracts(tools).values()
+    )
     return tools
+
+
+def get_plugin_tool_contracts(host_schemas: list[dict] | None = None):
+    """Resolve the same owner contracts for schema publication and dispatch."""
+    from optopsy.plugins import get_plugin_tools, resolve_plugin_tools
+
+    from ._models import BUILTIN_TOOL_NAMES
+
+    if host_schemas is None:
+        host_schemas = get_all_provider_tool_schemas()
+    reserved = set(BUILTIN_TOOL_NAMES) | {
+        schema["function"]["name"] for schema in host_schemas
+    }
+    return resolve_plugin_tools(get_plugin_tools(), reserved)
