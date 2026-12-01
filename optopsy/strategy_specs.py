@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 import pandas as pd
 
+from .trade_schema import TradeLayout
+
 
 @dataclass(frozen=True)
 class StrategySpec:
@@ -22,6 +24,18 @@ class StrategySpec:
     option_type: Literal["call", "put"] | None = None
     minimum_strikes: int = 1
     unsigned_short: bool = False
+    trade_layout: TradeLayout | None = None
+
+    def __post_init__(self) -> None:
+        if self.trade_layout is not None:
+            object.__setattr__(self, "trade_layout", TradeLayout(self.trade_layout))
+            if self.is_calendar and self.trade_layout != TradeLayout.CALENDAR:
+                raise ValueError("Calendar strategies require a calendar trade layout")
+            object.__setattr__(
+                self, "is_calendar", self.trade_layout == TradeLayout.CALENDAR
+            )
+        if self.unsigned_short and self.trade_layout not in (None, TradeLayout.SINGLE):
+            raise ValueError("unsigned_short requires a single-leg trade layout")
 
     def __call__(self, data: pd.DataFrame, **kwargs: Any) -> pd.DataFrame:
         return self.function(data, **kwargs)
@@ -41,6 +55,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             1,
             False,
+            trade_layout=TradeLayout.SINGLE,
         ),
         StrategySpec(
             "long_puts",
@@ -50,6 +65,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             1,
             False,
+            trade_layout=TradeLayout.SINGLE,
         ),
         StrategySpec(
             "short_calls",
@@ -59,6 +75,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             1,
             True,
+            trade_layout=TradeLayout.SINGLE,
         ),
         StrategySpec(
             "short_puts",
@@ -68,6 +85,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             1,
             True,
+            trade_layout=TradeLayout.SINGLE,
         ),
         StrategySpec(
             "long_straddles",
@@ -77,6 +95,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             1,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_straddles",
@@ -86,6 +105,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             1,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_strangles",
@@ -95,6 +115,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_strangles",
@@ -104,6 +125,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_call_spread",
@@ -113,6 +135,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_call_spread",
@@ -122,6 +145,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_put_spread",
@@ -131,6 +155,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_put_spread",
@@ -140,6 +165,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_call_butterfly",
@@ -149,6 +175,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             3,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_call_butterfly",
@@ -158,6 +185,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             3,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_put_butterfly",
@@ -167,6 +195,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             3,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_put_butterfly",
@@ -176,6 +205,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             3,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "iron_condor",
@@ -185,6 +215,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             4,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "reverse_iron_condor",
@@ -194,6 +225,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             4,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "iron_butterfly",
@@ -203,6 +235,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             3,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "reverse_iron_butterfly",
@@ -212,6 +245,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             3,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "covered_call",
@@ -221,6 +255,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "protective_put",
@@ -230,6 +265,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             1,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "collar",
@@ -239,6 +275,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             None,
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "cash_secured_put",
@@ -248,6 +285,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             1,
             True,
+            trade_layout=TradeLayout.SINGLE,
         ),
         StrategySpec(
             "call_back_spread",
@@ -257,6 +295,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "put_back_spread",
@@ -266,6 +305,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "call_front_spread",
@@ -275,6 +315,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "put_front_spread",
@@ -284,6 +325,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             2,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_call_condor",
@@ -293,6 +335,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             4,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_call_condor",
@@ -302,6 +345,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             4,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_put_condor",
@@ -311,6 +355,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             4,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "short_put_condor",
@@ -320,6 +365,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             4,
             False,
+            trade_layout=TradeLayout.MULTI,
         ),
         StrategySpec(
             "long_call_calendar",
@@ -329,6 +375,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             1,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "short_call_calendar",
@@ -338,6 +385,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             1,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "long_put_calendar",
@@ -347,6 +395,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             1,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "short_put_calendar",
@@ -356,6 +405,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             1,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "long_call_diagonal",
@@ -365,6 +415,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "short_call_diagonal",
@@ -374,6 +425,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "call",
             2,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "long_put_diagonal",
@@ -383,6 +435,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             2,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
         StrategySpec(
             "short_put_diagonal",
@@ -392,6 +445,7 @@ def get_strategy_specs() -> tuple[StrategySpec, ...]:
             "put",
             2,
             False,
+            trade_layout=TradeLayout.CALENDAR,
         ),
     )
 

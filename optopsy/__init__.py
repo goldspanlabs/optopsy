@@ -370,4 +370,6 @@ __all__ = [
     "normalize_dates",
 ]
 
+from .definitions import OutputSpec
 from .strategy_specs import StrategySpec, get_strategy_specs
+from .trade_schema import TradeLayout, TradeSchema

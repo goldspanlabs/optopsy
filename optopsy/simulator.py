@@ -25,6 +25,8 @@ from typing import Any, Callable, Literal, Union
 import numpy as np
 import pandas as pd
 
+from .trade_schema import RAW_TRADE_SCHEMAS, SIMULATION_TRADES, TradeLayout
+
 _log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -145,7 +147,9 @@ def _scale_commission_for_quantity(
     return config
 
 
-def _adjust_candidate_returns(raw: pd.DataFrame, lot_size: int) -> pd.DataFrame:
+def _adjust_candidate_returns(
+    raw: pd.DataFrame, lot_size: int, *, layout: TradeLayout | None = None
+) -> pd.DataFrame:
     """Recompute candidate returns after applying lot-sized commission.
 
     Strategy functions express prices per standard 100-share contract and
@@ -156,13 +160,25 @@ def _adjust_candidate_returns(raw: pd.DataFrame, lot_size: int) -> pd.DataFrame:
     if "total_commission" not in raw.columns or "pct_change" not in raw.columns:
         return raw
 
-    entry_col = "total_entry_cost" if "total_entry_cost" in raw.columns else "entry"
+    entry_col = _find_cost_col(raw, layout)
     if entry_col not in raw.columns:
         return raw
 
-    basis = pd.to_numeric(raw[entry_col], errors="coerce").abs()
-    fee = pd.to_numeric(raw["total_commission"], errors="coerce").fillna(0.0)
-    pct_change = pd.to_numeric(raw["pct_change"], errors="coerce")
+    # pandas 2.x nullable extension arrays can make np.where return object
+    # dtype. Normalize operands once, preserving guarded missing returns.
+    basis = (
+        pd.to_numeric(raw[entry_col], errors="coerce")
+        .abs()
+        .to_numpy(dtype=float, na_value=np.nan)
+    )
+    fee = (
+        pd.to_numeric(raw["total_commission"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=float, na_value=0.0)
+    )
+    pct_change = pd.to_numeric(raw["pct_change"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
     gross_pnl_per_contract = pct_change * basis + fee / 100
     denominator = basis * lot_size
     raw["pct_change"] = np.where(
@@ -179,7 +195,11 @@ def _adjust_candidate_returns(raw: pd.DataFrame, lot_size: int) -> pd.DataFrame:
 
 
 def _normalise_trades(
-    raw: pd.DataFrame, *, is_short_single: bool = False, exit_dte: int = 0
+    raw: pd.DataFrame,
+    *,
+    is_short_single: bool = False,
+    exit_dte: int = 0,
+    layout: TradeLayout | None = None,
 ) -> pd.DataFrame:
     """Map raw strategy output to a uniform schema for the simulation loop.
 
@@ -199,13 +219,19 @@ def _normalise_trades(
     """
     cols = raw.columns
 
-    if _is_single_leg(cols):
+    if layout == TradeLayout.SINGLE or (layout is None and _is_single_leg(cols)):
         df = _normalise_single_leg(raw, negate=is_short_single)
-    elif _is_calendar(cols):
+    elif layout == TradeLayout.CALENDAR or (layout is None and _is_calendar(cols)):
         df = _normalise_calendar(raw)
     else:
         # Multi-leg (spreads, butterflies, condors, straddles, strangles)
         df = _normalise_multi_leg(raw)
+
+    # Custom selectors can erase nullable dtype metadata when rows are rebuilt.
+    # Normalize guarded returns at this boundary, independently of fee handling.
+    df["pct_change"] = pd.to_numeric(df["pct_change"], errors="raise").to_numpy(
+        dtype=float, na_value=np.nan
+    )
 
     # Propagate exit_type from strategy output (set by early exit logic)
     if "exit_type" in raw.columns:
@@ -418,7 +444,9 @@ def _select_nearest(candidates: pd.DataFrame) -> pd.Series:
     return candidates.iloc[0]
 
 
-def _select_highest_premium(candidates: pd.DataFrame) -> pd.Series:
+def _select_highest_premium(
+    candidates: pd.DataFrame, *, layout: TradeLayout | None = None
+) -> pd.Series:
     """Select the trade with the highest credit (most negative entry cost).
 
     For multi-leg strategies, ``total_entry_cost`` is already signed (negative
@@ -426,17 +454,16 @@ def _select_highest_premium(candidates: pd.DataFrame) -> pd.Series:
     strategies, ``entry`` is an unsigned option price, so ``idxmax`` picks the
     highest premium.
     """
-    cost_col = _find_cost_col(candidates)
-    if cost_col == "entry":
-        # Unsigned prices: highest premium = max value
-        return _select_by_extremum(candidates, candidates[cost_col], pick_max=True)
-    # Signed costs: highest credit = most negative = min value
-    return _select_by_extremum(candidates, candidates[cost_col], pick_max=False)
+    cost_col = _find_cost_col(candidates, layout)
+    unsigned = layout.unsigned_prices if layout is not None else cost_col == "entry"
+    return _select_by_extremum(candidates, candidates[cost_col], pick_max=unsigned)
 
 
-def _select_lowest_premium(candidates: pd.DataFrame) -> pd.Series:
+def _select_lowest_premium(
+    candidates: pd.DataFrame, *, layout: TradeLayout | None = None
+) -> pd.Series:
     """Select the trade with the lowest debit (cheapest absolute entry cost)."""
-    cost_col = _find_cost_col(candidates)
+    cost_col = _find_cost_col(candidates, layout)
     return _select_by_extremum(candidates, candidates[cost_col].abs(), pick_max=False)
 
 
@@ -482,7 +509,11 @@ def _select_grouped_extremum(
 
 
 def _select_grouped_builtin(
-    raw: pd.DataFrame, group_cols: list[str], selector_name: str
+    raw: pd.DataFrame,
+    group_cols: list[str],
+    selector_name: str,
+    *,
+    layout: TradeLayout | None = None,
 ) -> pd.DataFrame:
     """Vectorized selection for built-in selectors, avoiding per-group Python loops."""
     if selector_name == "first":
@@ -493,13 +524,18 @@ def _select_grouped_builtin(
         return raw.loc[first_idx]
 
     if selector_name == "highest_premium":
-        cost_col = _find_cost_col(raw)
+        cost_col = _find_cost_col(raw, layout)
         return _select_grouped_extremum(
-            raw, group_cols, raw[cost_col], pick_max=(cost_col == "entry")
+            raw,
+            group_cols,
+            raw[cost_col],
+            pick_max=layout.unsigned_prices
+            if layout is not None
+            else cost_col == "entry",
         )
 
     if selector_name == "lowest_premium":
-        cost_col = _find_cost_col(raw)
+        cost_col = _find_cost_col(raw, layout)
         return _select_grouped_extremum(
             raw, group_cols, raw[cost_col].abs(), pick_max=False
         )
@@ -544,7 +580,7 @@ def _select_grouped_builtin(
                 metric = (raw[strike_col] - raw[underlying_col]).abs()
 
     if metric is None:
-        return _select_grouped_builtin(raw, group_cols, "first")
+        return _select_grouped_builtin(raw, group_cols, "first", layout=layout)
 
     # Fast path when no group is all-NaN in the primary metric
     if not metric.isna().any():
@@ -562,8 +598,10 @@ def _select_grouped_builtin(
     )
 
 
-def _find_cost_col(df: pd.DataFrame) -> str:
-    """Find the entry cost column in the dataframe."""
+def _find_cost_col(df: pd.DataFrame, layout: TradeLayout | None = None) -> str:
+    """Use declared price storage; infer only for legacy custom strategies."""
+    if layout is not None:
+        return layout.entry_column
     if "total_entry_cost" in df.columns:
         return "total_entry_cost"
     return "entry"
@@ -975,6 +1013,14 @@ def simulate(
                 bound_comm, quantity, multiplier
             )
 
+    # Built-ins declare their layout. Undeclared custom callables keep the
+    # legacy column-detection adapter for compatibility.
+    from .strategy_specs import resolve_strategy_spec
+
+    spec = resolve_strategy_spec(strategy)
+    layout = spec.trade_layout if spec is not None else None
+    is_short_single = spec.unsigned_short if spec is not None else False
+
     # Generate raw trades — return empty result for empty input
     if data.empty:
         raw = pd.DataFrame()
@@ -990,11 +1036,18 @@ def simulate(
             summary=_compute_summary(empty_log, capital),
         )
 
-    raw = _adjust_candidate_returns(raw.reset_index(drop=True), quantity * multiplier)
+    if layout is not None:
+        RAW_TRADE_SCHEMAS[layout].validate(raw)
+
+    raw = _adjust_candidate_returns(
+        raw.reset_index(drop=True), quantity * multiplier, layout=layout
+    )
 
     # Select one trade per entry date (on raw data so OTM% columns are
     # available to selectors)
     raw["_entry_date"] = _resolve_entry_date(raw)
+    if raw["_entry_date"].isna().any():
+        raise ValueError("raw strategy trades: resolved entry dates cannot be missing")
     group_col = "_entry_date"
 
     # Group by symbol + entry date so multi-symbol data picks one trade per
@@ -1005,25 +1058,23 @@ def simulate(
         group_cols = [group_col]
 
     if isinstance(selector, str):
-        selected_raw = _select_grouped_builtin(raw, group_cols, selector)
+        selected_raw = _select_grouped_builtin(raw, group_cols, selector, layout=layout)
     else:
         selected_raw = pd.DataFrame(
             [select_fn(group) for _, group in raw.groupby(group_cols)]
         )
 
-    # Detect short single-leg strategies so normalisation can negate prices
-    from .strategy_specs import resolve_strategy_spec
-
-    spec = resolve_strategy_spec(strategy)
-    is_short_single = spec.unsigned_short if spec is not None else False
-
     # Normalise to uniform schema; calendar/diagonal strategies default to
     # exit_dte=7 in CalendarStrategyParams (vs 0 for standard strategies).
-    default_exit_dte = 7 if _is_calendar(selected_raw.columns) else 0
+    calendar_layout = layout == TradeLayout.CALENDAR or (
+        layout is None and _is_calendar(selected_raw.columns)
+    )
+    default_exit_dte = 7 if calendar_layout else 0
     exit_dte = int(strategy_kwargs.get("exit_dte", default_exit_dte))
     trades = _normalise_trades(
-        selected_raw, is_short_single=is_short_single, exit_dte=exit_dte
+        selected_raw, is_short_single=is_short_single, exit_dte=exit_dte, layout=layout
     )
+    SIMULATION_TRADES.validate(trades)
     sort_cols = ["entry_date"] + (
         ["underlying_symbol"] if "underlying_symbol" in trades.columns else []
     )
