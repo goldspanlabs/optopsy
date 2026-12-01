@@ -309,3 +309,31 @@ def test_nullable_guarded_return_survives_builtin_selection(
     fee = 0 if missing_fee else 1.5
     assert result.trade_log.commission.iloc[0] == pytest.approx(fee)
     assert result.trade_log.realized_pnl.iloc[0] == pytest.approx(200 - fee)
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_no_commission_custom_selector_preserves_guarded_nullable_return(
+    candidate_trades, declared
+):
+    raw = candidate_trades.drop(columns="total_commission").astype(
+        {"entry": "Float64", "exit": "Float64", "pct_change": "Float64"}
+    )
+    raw.loc[0, "pct_change"] = pd.NA
+
+    def strategy(data, **kwargs):
+        return raw.copy()
+
+    if declared:
+        strategy = op.StrategySpec(
+            "nullable_no_fee", strategy, trade_layout=TradeLayout.SINGLE
+        )
+    result = op.simulate(
+        pd.DataFrame({"input": [1]}),
+        strategy,
+        quantity=2,
+        selector=lambda candidates: candidates.iloc[0],
+    )
+    assert len(result.trade_log) == 1
+    assert pd.isna(result.trade_log["pct_change"].iloc[0])
+    assert result.trade_log.commission.iloc[0] == 0
+    assert result.trade_log.realized_pnl.iloc[0] == pytest.approx(200)

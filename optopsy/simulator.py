@@ -227,6 +227,12 @@ def _normalise_trades(
         # Multi-leg (spreads, butterflies, condors, straddles, strangles)
         df = _normalise_multi_leg(raw)
 
+    # Custom selectors can erase nullable dtype metadata when rows are rebuilt.
+    # Normalize guarded returns at this boundary, independently of fee handling.
+    df["pct_change"] = pd.to_numeric(df["pct_change"], errors="raise").to_numpy(
+        dtype=float, na_value=np.nan
+    )
+
     # Propagate exit_type from strategy output (set by early exit logic)
     if "exit_type" in raw.columns:
         df["exit_type"] = raw["exit_type"].values
