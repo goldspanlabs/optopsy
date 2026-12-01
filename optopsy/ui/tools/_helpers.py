@@ -442,7 +442,7 @@ def _validate_strategy_and_dataset(
 
     Returns ``(strategy_name, strategy_func, active_dataset, error_or_None)``.
     """
-    from ._executor import _require_dataset
+    from ._dispatch import _require_dataset
 
     strategy_name = arguments.get("strategy_name")
     if not strategy_name or strategy_name not in STRATEGIES:

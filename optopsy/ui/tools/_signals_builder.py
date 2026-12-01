@@ -9,7 +9,7 @@ import pandas as pd
 import optopsy.signals as _signals
 from optopsy.signals import signal_dates
 
-from ._executor import _register, _require_dataset
+from ._dispatch import ToolContext, _require_dataset
 from ._helpers import (
     _YF_CACHE_CATEGORY,
     _date_only_fallback,
@@ -56,8 +56,11 @@ def _remap_cross_symbol_dates(
     return pd.concat(frames, ignore_index=True)
 
 
-@_register("build_signal")
-def _handle_build_signal(arguments, dataset, signals, datasets, results, _result):
+def _handle_build_signal(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    signals = context.signals
+    datasets = context.datasets
+    _result = context.result
     slot = arguments.get("slot", "").strip()
     if not slot:
         return _result("Missing required 'slot' name for the signal.")
@@ -267,10 +270,11 @@ _SAFE_BUILTINS: dict[str, Any] = {
 }
 
 
-@_register("build_custom_signal")
-def _handle_build_custom_signal(
-    arguments, dataset, signals, datasets, results, _result
-):
+def _handle_build_custom_signal(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    signals = context.signals
+    datasets = context.datasets
+    _result = context.result
     import numpy as np
 
     slot = arguments.get("slot", "").strip()
@@ -416,8 +420,9 @@ def _handle_build_custom_signal(
     return _result(summary, user_display=display, sigs=updated_signals)
 
 
-@_register("preview_signal")
-def _handle_preview_signal(arguments, dataset, signals, datasets, results, _result):
+def _handle_preview_signal(arguments: dict, context: ToolContext):
+    signals = context.signals
+    _result = context.result
     slot = arguments.get("slot", "").strip()
     if not slot:
         return _result("Missing required 'slot' name.")
@@ -440,8 +445,9 @@ def _handle_preview_signal(arguments, dataset, signals, datasets, results, _resu
     return _result(summary, user_display=display)
 
 
-@_register("list_signals")
-def _handle_list_signals(arguments, dataset, signals, datasets, results, _result):
+def _handle_list_signals(arguments: dict, context: ToolContext):
+    signals = context.signals
+    _result = context.result
     if not signals:
         return _result("No signals built yet.")
 
@@ -473,8 +479,8 @@ def _handle_list_signals(arguments, dataset, signals, datasets, results, _result
     return _result(llm_summary, user_display=user_display)
 
 
-@_register("fetch_stock_data")
-def _handle_fetch_stock_data(arguments, dataset, signals, datasets, results, _result):
+def _handle_fetch_stock_data(arguments: dict, context: ToolContext):
+    _result = context.result
     try:
         import yfinance as yf  # noqa: F401
     except ImportError:
