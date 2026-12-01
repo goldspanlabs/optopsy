@@ -726,6 +726,52 @@ class TestPositionLimits:
 
 
 class TestSelectors:
+    @pytest.mark.parametrize(
+        "selector", ["nearest", "highest_premium", "lowest_premium", "first"]
+    )
+    @pytest.mark.parametrize("portfolio", [False, True])
+    def test_categorical_symbols_match_strings(self, data, selector, portfolio):
+        """Unused symbol categories must never be passed to a selector."""
+        candidates = op.long_calls(data, raw=True)
+
+        def string_strategy(data, **kwargs):
+            return candidates.copy()
+
+        def categorical_strategy(data, **kwargs):
+            result = candidates.copy()
+            result["underlying_symbol"] = pd.Categorical(
+                result["underlying_symbol"], categories=["SPX", "UNUSED"]
+            )
+            return result
+
+        def run(strategy):
+            if portfolio:
+                return op.simulate_portfolio(
+                    [
+                        {
+                            "data": data,
+                            "strategy": strategy,
+                            "weight": 1.0,
+                            "name": "test",
+                            "selector": selector,
+                        }
+                    ]
+                )
+            return simulate(data, strategy, selector=selector)
+
+        expected = run(string_strategy)
+        actual = run(categorical_strategy)
+        assert actual.summary["total_trades"] == 1
+        # Vectorized selection preserves the input symbol dtype.
+        comparable_log = actual.trade_log.assign(
+            underlying_symbol=actual.trade_log["underlying_symbol"].astype(
+                expected.trade_log["underlying_symbol"].dtype
+            )
+        )
+        pd.testing.assert_frame_equal(comparable_log, expected.trade_log)
+        pd.testing.assert_series_equal(actual.equity_curve, expected.equity_curve)
+        assert actual.summary == expected.summary
+
     def test_nearest_selector(self, data):
         result = simulate(data, op.long_calls, selector="nearest")
         assert result.summary["total_trades"] == 1

@@ -488,21 +488,24 @@ def _select_grouped_extremum(
     pick_max: bool = False,
 ) -> pd.DataFrame:
     """Vectorized per-group argmin/argmax selection with all-NaN fallback to first row."""
+    # Unobserved categorical groups have no candidate row to select.
     group_keys = [raw[c] for c in group_cols]
     if not metric.isna().any():
-        g = metric.groupby(group_keys, sort=True)
+        g = metric.groupby(group_keys, sort=True, observed=True)
         idx = g.idxmax() if pick_max else g.idxmin()
         return raw.loc[idx]
 
     first_idx = (
-        pd.Series(raw.index, index=raw.index).groupby(group_keys, sort=True).first()
+        pd.Series(raw.index, index=raw.index)
+        .groupby(group_keys, sort=True, observed=True)
+        .first()
     )
     valid_mask = metric.notna()
     if not valid_mask.any():
         return raw.loc[first_idx]
 
     valid_keys = [raw[c][valid_mask] for c in group_cols]
-    g_valid = metric[valid_mask].groupby(valid_keys, sort=True)
+    g_valid = metric[valid_mask].groupby(valid_keys, sort=True, observed=True)
     valid_idx = g_valid.idxmax() if pick_max else g_valid.idxmin()
     idx = valid_idx.reindex(first_idx.index).fillna(first_idx).astype(raw.index.dtype)
     return raw.loc[idx]
@@ -519,7 +522,9 @@ def _select_grouped_builtin(
     if selector_name == "first":
         group_keys = [raw[c] for c in group_cols]
         first_idx = (
-            pd.Series(raw.index, index=raw.index).groupby(group_keys, sort=True).first()
+            pd.Series(raw.index, index=raw.index)
+            .groupby(group_keys, sort=True, observed=True)
+            .first()
         )
         return raw.loc[first_idx]
 
@@ -553,7 +558,10 @@ def _select_grouped_builtin(
     elif has_stock_col and bool((raw["option_type_leg1"] == "stock").any()):
         # Mixed stock / non-stock groups: fall back to per-group selector
         return pd.DataFrame(
-            [_select_nearest(group) for _, group in raw.groupby(group_cols)]
+            [
+                _select_nearest(group)
+                for _, group in raw.groupby(group_cols, observed=True)
+            ]
         )
     else:
         for delta_col in ("delta_entry", "delta_entry_leg1", "delta_leg1"):
@@ -590,11 +598,11 @@ def _select_grouped_builtin(
     # all-NaN, fall back to _select_nearest so secondary fallback columns
     # (e.g. strike - underlying_price) are respected per group.
     group_keys = [raw[c] for c in group_cols]
-    if bool(metric.notna().groupby(group_keys, sort=False).any().all()):
+    if bool(metric.notna().groupby(group_keys, sort=False, observed=True).any().all()):
         return _select_grouped_extremum(raw, group_cols, metric, pick_max=False)
 
     return pd.DataFrame(
-        [_select_nearest(group) for _, group in raw.groupby(group_cols)]
+        [_select_nearest(group) for _, group in raw.groupby(group_cols, observed=True)]
     )
 
 
@@ -1061,7 +1069,7 @@ def simulate(
         selected_raw = _select_grouped_builtin(raw, group_cols, selector, layout=layout)
     else:
         selected_raw = pd.DataFrame(
-            [select_fn(group) for _, group in raw.groupby(group_cols)]
+            [select_fn(group) for _, group in raw.groupby(group_cols, observed=True)]
         )
 
     # Normalise to uniform schema; calendar/diagonal strategies default to
