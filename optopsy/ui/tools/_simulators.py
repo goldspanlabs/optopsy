@@ -1,7 +1,7 @@
 """Simulation tool handlers: simulate, get_simulation_trades."""
 
 from ..providers.result_store import ResultStore
-from ._executor import _fmt_pf, _register
+from ._dispatch import ToolContext, _fmt_pf
 from ._helpers import (
     _SIM_PARAM_KEYS,
     _build_strat_kwargs,
@@ -19,8 +19,12 @@ from ._helpers import (
 _DISPLAY_SKIP_KEYS = frozenset({"strategy_name", "dataset_name"})
 
 
-@_register("simulate")
-def _handle_simulate(arguments, dataset, signals, datasets, results, _result):
+def _handle_simulate(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    signals = context.signals
+    datasets = context.datasets
+    results = context.results
+    _result = context.result
     from optopsy.simulator import simulate as _simulate
 
     strategy_name, func, active_ds, err = _validate_strategy_and_dataset(
@@ -199,10 +203,9 @@ def _handle_simulate(arguments, dataset, signals, datasets, results, _result):
     return _result(llm_summary, user_display=user_display, res=updated_results)
 
 
-@_register("get_simulation_trades")
-def _handle_get_simulation_trades(
-    arguments, dataset, signals, datasets, results, _result
-):
+def _handle_get_simulation_trades(arguments: dict, context: ToolContext):
+    results = context.results
+    _result = context.result
     sim_key = arguments.get("simulation_key")
 
     # Find the simulation result

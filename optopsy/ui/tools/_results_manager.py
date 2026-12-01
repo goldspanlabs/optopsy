@@ -5,12 +5,12 @@ import pandas as pd
 from optopsy.data.providers.cache import get_store
 
 from ..providers.result_store import ResultStore
-from ._executor import _fmt_pf, _register
+from ._dispatch import ToolContext, _fmt_pf
 from ._helpers import _df_to_markdown, _resolve_result_key, _select_results
 
 
-@_register("inspect_cache")
-def _handle_inspect_cache(arguments, dataset, signals, datasets, results, _result):
+def _handle_inspect_cache(arguments: dict, context: ToolContext):
+    _result = context.result
     filter_symbol = arguments.get("symbol", "").strip().upper() or None
     cache = get_store()
     cache_files = cache.size()  # {category/SYMBOL.parquet: bytes}
@@ -81,8 +81,8 @@ def _handle_inspect_cache(arguments, dataset, signals, datasets, results, _resul
     return _result(llm_summary, user_display=user_display)
 
 
-@_register("clear_cache")
-def _handle_clear_cache(arguments, dataset, signals, datasets, results, _result):
+def _handle_clear_cache(arguments: dict, context: ToolContext):
+    _result = context.result
     symbol = arguments.get("symbol", "").strip().upper() or None
     cache = get_store()
     target = f" for {symbol}" if symbol else ""
@@ -98,8 +98,9 @@ def _handle_clear_cache(arguments, dataset, signals, datasets, results, _result)
     return _result(summary)
 
 
-@_register("compare_results")
-def _handle_compare_results(arguments, dataset, signals, datasets, results, _result):
+def _handle_compare_results(arguments: dict, context: ToolContext):
+    results = context.results
+    _result = context.result
     if not results:
         return _result(
             "No strategy runs in this session yet. "
@@ -327,8 +328,9 @@ def _handle_compare_results(arguments, dataset, signals, datasets, results, _res
     return _result(llm_summary, user_display=user_display, chart_figure=chart_figure)
 
 
-@_register("list_results")
-def _handle_list_results(arguments, dataset, signals, datasets, results, _result):
+def _handle_list_results(arguments: dict, context: ToolContext):
+    results = context.results
+    _result = context.result
     filter_name = arguments.get("strategy_name")
     relevant = {
         k: v
@@ -397,8 +399,9 @@ def _handle_list_results(arguments, dataset, signals, datasets, results, _result
     return _result(llm_summary, user_display=user_display)
 
 
-@_register("query_results")
-def _handle_query_results(arguments, dataset, signals, datasets, results, _result):
+def _handle_query_results(arguments: dict, context: ToolContext):
+    results = context.results
+    _result = context.result
     result_key = arguments.get("result_key")
     store = ResultStore()
 
@@ -556,8 +559,11 @@ def _handle_query_results(arguments, dataset, signals, datasets, results, _resul
     return _result(llm_summary, user_display=user_display)
 
 
-@_register("summarize_session")
-def _handle_summarize_session(arguments, dataset, signals, datasets, results, _result):
+def _handle_summarize_session(arguments: dict, context: ToolContext):
+    signals = context.signals
+    datasets = context.datasets
+    results = context.results
+    _result = context.result
     sections_llm: list[str] = ["summarize_session:"]
     sections_display: list[str] = ["## Session Summary"]
 

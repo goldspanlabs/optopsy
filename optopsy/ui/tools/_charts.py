@@ -6,7 +6,7 @@ from typing import Any
 import pandas as pd
 
 from ..providers.result_store import ResultStore
-from ._executor import _register, _require_dataset, _resolve_dataset
+from ._dispatch import ToolContext, _require_dataset, _resolve_dataset
 from ._helpers import (
     _IV_COLUMN_MISSING_MSG,
     _YF_CACHE_CATEGORY,
@@ -422,8 +422,12 @@ def _build_candlestick(fig, go, df, arguments, x, _y, _color):
 # ---------------------------------------------------------------------------
 
 
-@_register("create_chart")
-def _handle_create_chart(arguments, dataset, signals, datasets, results, _result):
+def _handle_create_chart(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    signals = context.signals
+    datasets = context.datasets
+    results = context.results
+    _result = context.result
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
@@ -529,8 +533,10 @@ def _handle_create_chart(arguments, dataset, signals, datasets, results, _result
 # ---------------------------------------------------------------------------
 
 
-@_register("plot_vol_surface")
-def _handle_plot_vol_surface(arguments, dataset, signals, datasets, results, _result):
+def _handle_plot_vol_surface(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    _result = context.result
     import plotly.graph_objects as go
 
     active_ds, label, err = _require_dataset(arguments, dataset, datasets, _result)
@@ -596,8 +602,10 @@ def _handle_plot_vol_surface(arguments, dataset, signals, datasets, results, _re
     return _result(summary, user_display=summary, chart_figure=fig)
 
 
-@_register("iv_term_structure")
-def _handle_iv_term_structure(arguments, dataset, signals, datasets, results, _result):
+def _handle_iv_term_structure(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    _result = context.result
     import plotly.graph_objects as go
 
     active_ds, label, err = _require_dataset(arguments, dataset, datasets, _result)

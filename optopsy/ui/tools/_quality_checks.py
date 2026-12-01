@@ -2,17 +2,19 @@
 
 import pandas as pd
 
-from ._executor import (
+from ._dispatch import (
     _STRIKE_THRESHOLDS,
+    ToolContext,
     _check_per_date_uniqueness,
-    _register,
     _require_dataset,
 )
 from ._schemas import CALENDAR_STRATEGIES, STRATEGY_OPTION_TYPE
 
 
-@_register("check_data_quality")
-def _handle_check_data_quality(arguments, dataset, signals, datasets, results, _result):
+def _handle_check_data_quality(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    _result = context.result
     active_ds, label, err = _require_dataset(arguments, dataset, datasets, _result)
     if err:
         return err

@@ -5,7 +5,7 @@ import itertools as _itertools
 import pandas as pd
 
 from ..providers.result_store import ResultStore
-from ._executor import _register, _require_dataset
+from ._dispatch import ToolContext, _require_dataset
 from ._helpers import (
     _build_strat_kwargs,
     _cached_run,
@@ -27,8 +27,12 @@ from ._schemas import (
 )
 
 
-@_register("run_strategy")
-def _handle_run_strategy(arguments, dataset, signals, datasets, results, _result):
+def _handle_run_strategy(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    signals = context.signals
+    datasets = context.datasets
+    results = context.results
+    _result = context.result
     strategy_name, func, active_ds, err = _validate_strategy_and_dataset(
         arguments, dataset, datasets, _result
     )
@@ -93,8 +97,11 @@ def _handle_run_strategy(arguments, dataset, signals, datasets, results, _result
     )
 
 
-@_register("scan_strategies")
-def _handle_scan_strategies(arguments, dataset, signals, datasets, results, _result):
+def _handle_scan_strategies(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    results = context.results
+    _result = context.result
     strategy_names = arguments.get("strategy_names", [])
     if not strategy_names:
         return _result("'strategy_names' must be a non-empty list.")

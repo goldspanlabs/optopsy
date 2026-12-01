@@ -17,7 +17,7 @@ from optopsy.strategies._helpers import (
     _DEFAULT_OTM_WING_DELTA,
 )
 
-from ._executor import _register, _require_dataset
+from ._dispatch import ToolContext, _require_dataset
 from ._helpers import _df_summary, _df_to_markdown
 from ._schemas import CALENDAR_STRATEGIES
 
@@ -27,8 +27,9 @@ _log = logging.getLogger(__name__)
 _CSV_KWARG_KEYS = tuple(default_kwargs.keys())
 
 
-@_register("load_csv_data")
-def _handle_load_csv_data(arguments, dataset, signals, datasets, results, _result):
+def _handle_load_csv_data(arguments: dict, context: ToolContext):
+    datasets = context.datasets
+    _result = context.result
     file_path = arguments.get("file_path")
     if not file_path:
         return _result("file_path is required.")
@@ -79,8 +80,10 @@ def _handle_load_csv_data(arguments, dataset, signals, datasets, results, _resul
     )
 
 
-@_register("preview_data")
-def _handle_preview_data(arguments, dataset, signals, datasets, results, _result):
+def _handle_preview_data(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    _result = context.result
     active_ds, label, err = _require_dataset(arguments, dataset, datasets, _result)
     if err:
         return err
@@ -115,8 +118,10 @@ def _handle_preview_data(arguments, dataset, signals, datasets, results, _result
     return _result(summary, user_display=display)
 
 
-@_register("describe_data")
-def _handle_describe_data(arguments, dataset, signals, datasets, results, _result):
+def _handle_describe_data(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    _result = context.result
     active_ds, label, err = _require_dataset(arguments, dataset, datasets, _result)
     if err:
         return err
@@ -241,10 +246,10 @@ def _handle_describe_data(arguments, dataset, signals, datasets, results, _resul
     return _result(llm_summary, user_display=user_display)
 
 
-@_register("suggest_strategy_params")
-def _handle_suggest_strategy_params(
-    arguments, dataset, signals, datasets, results, _result
-):
+def _handle_suggest_strategy_params(arguments: dict, context: ToolContext):
+    dataset = context.dataset
+    datasets = context.datasets
+    _result = context.result
     active_ds, _, err = _require_dataset(arguments, dataset, datasets, _result)
     if err:
         return err
