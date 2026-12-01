@@ -340,3 +340,19 @@ If you have questions about contributing, feel free to:
 - Check existing issues and documentation
 
 Thank you for contributing to Optopsy!
+
+## Strategy output contracts
+
+Strategy engines receive an immutable `OutputSpec` from `optopsy.definitions`.
+`raw_columns` defines the required public projection for `raw=True`, `group_by`
+defines the aggregation keys, and `optional_raw_columns` lists fields appended
+only when present. These definitions describe output, not every intermediate
+column used during evaluation or pricing.
+
+Reuse the family specifications for singles, shared-strike pairs, multi-leg
+strategies, calendars, and diagonals. Use `dataclasses.replace` when a strategy
+needs different grouping keys, as stock-backed strategies do. Required fields
+missing from a nonempty raw result raise a descriptive error; empty results
+retain the declared column shape. The historical `*_internal_cols` and
+`*_external_cols` lists remain compatibility copies and must not be used to
+configure new engine code.

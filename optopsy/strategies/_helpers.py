@@ -11,6 +11,7 @@ pass raw user ``kwargs`` through to ``_process_strategy()`` /
 """
 
 import inspect
+from dataclasses import replace
 from enum import Enum
 from typing import List, Optional, Tuple, Unpack
 
@@ -24,16 +25,14 @@ from ..core import (
     _process_strategy,
 )
 from ..definitions import (
-    calendar_spread_external_cols,
-    calendar_spread_internal_cols,
+    CALENDAR_OUTPUT,
+    DIAGONAL_OUTPUT,
+    DOUBLE_OUTPUT,
+    QUADRUPLE_OUTPUT,
+    SINGLE_OUTPUT,
+    STRADDLE_OUTPUT,
+    TRIPLE_OUTPUT,
     describe_cols,
-    diagonal_spread_external_cols,
-    diagonal_spread_internal_cols,
-    double_strike_internal_cols,
-    quadruple_strike_internal_cols,
-    single_strike_internal_cols,
-    straddle_internal_cols,
-    triple_strike_internal_cols,
 )
 from ..evaluation import _evaluate_all_options, _puts
 from ..output import _format_output
@@ -91,7 +90,7 @@ def _singles(
     kwargs.setdefault("leg1_delta", _DEFAULT_DELTA)
     return _process_strategy(
         data,
-        internal_cols=single_strike_internal_cols,
+        output=SINGLE_OUTPUT,
         leg_def=leg_def,
         params=kwargs,
     )
@@ -105,7 +104,7 @@ def _straddles(
     kwargs.setdefault("leg2_delta", _DEFAULT_ATM_DELTA)
     return _process_strategy(
         data,
-        internal_cols=straddle_internal_cols,
+        output=STRADDLE_OUTPUT,
         leg_def=leg_def,
         join_on=[
             "underlying_symbol",
@@ -127,7 +126,7 @@ def _strangles(
     kwargs.setdefault("leg2_delta", _DEFAULT_DELTA)
     return _process_strategy(
         data,
-        internal_cols=double_strike_internal_cols,
+        output=DOUBLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_non_overlapping_strike,
         join_on=_DEFAULT_JOIN_ON,
@@ -150,7 +149,7 @@ def _spread(
         kwargs.setdefault("leg2_delta", _DEFAULT_OTM_DELTA)
     return _process_strategy(
         data,
-        internal_cols=double_strike_internal_cols,
+        output=DOUBLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_non_overlapping_strike,
         join_on=_DEFAULT_JOIN_ON,
@@ -173,7 +172,7 @@ def _butterfly(
         kwargs.setdefault("leg3_delta", _DEFAULT_OTM_WING_DELTA)
     return _process_strategy(
         data,
-        internal_cols=triple_strike_internal_cols,
+        output=TRIPLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_butterfly_strikes,
         join_on=_DEFAULT_JOIN_ON,
@@ -191,7 +190,7 @@ def _iron_condor(
     kwargs.setdefault("leg4_delta", _DEFAULT_OTM_DELTA)
     return _process_strategy(
         data,
-        internal_cols=quadruple_strike_internal_cols,
+        output=QUADRUPLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_iron_condor_strikes,
         join_on=_DEFAULT_JOIN_ON,
@@ -209,7 +208,7 @@ def _iron_butterfly(
     kwargs.setdefault("leg4_delta", _DEFAULT_OTM_DELTA)
     return _process_strategy(
         data,
-        internal_cols=quadruple_strike_internal_cols,
+        output=QUADRUPLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_iron_butterfly_strikes,
         join_on=_DEFAULT_JOIN_ON,
@@ -249,7 +248,7 @@ def _covered_call(
     kwargs.setdefault("leg2_delta", _DEFAULT_DELTA)
     return _process_strategy(
         data,
-        internal_cols=double_strike_internal_cols,
+        output=DOUBLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_non_overlapping_strike if apply_strike_rule else None,
         join_on=_DEFAULT_JOIN_ON,
@@ -512,13 +511,13 @@ def _covered_with_stock(
 
     # Stock delta is always 1.0, so delta_range_leg1 is constant and not
     # useful for grouping.  Only the option leg's delta range is included.
-    external_cols = ["dte_range", "delta_range_leg2"]
+    output_spec = replace(DOUBLE_OUTPUT, group_by=("dte_range", "delta_range_leg2"))
 
     def _empty_result() -> pd.DataFrame:
         """Return a correctly shaped empty DataFrame for both raw and aggregated."""
         if params["raw"]:
-            return pd.DataFrame(columns=double_strike_internal_cols)
-        return pd.DataFrame(columns=external_cols + describe_cols)
+            return pd.DataFrame(columns=list(output_spec.raw_columns))
+        return pd.DataFrame(columns=list(output_spec.group_by) + describe_cols)
 
     if evaluated.empty:
         return _empty_result()
@@ -588,7 +587,7 @@ def _covered_with_stock(
     if "delta_range" in result.columns:
         output["delta_range_leg2"] = result["delta_range"].values
 
-    return _format_output(output, params, double_strike_internal_cols, external_cols)
+    return _format_output(output, params, output_spec)
 
 
 def _collar(
@@ -622,7 +621,7 @@ def _collar(
     kwargs.setdefault("leg3_delta", _DEFAULT_DELTA)
     return _process_strategy(
         data,
-        internal_cols=triple_strike_internal_cols,
+        output=TRIPLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_collar_strikes,
         join_on=_DEFAULT_JOIN_ON,
@@ -686,12 +685,14 @@ def _collar_with_stock(
         )
         leg_results.append((option_leg, evaluated))
 
-    external_cols = ["dte_range", "delta_range_leg2", "delta_range_leg3"]
+    output_spec = replace(
+        TRIPLE_OUTPUT, group_by=("dte_range", "delta_range_leg2", "delta_range_leg3")
+    )
 
     def _empty_result() -> pd.DataFrame:
         if params["raw"]:
-            return pd.DataFrame(columns=triple_strike_internal_cols)
-        return pd.DataFrame(columns=external_cols + describe_cols)
+            return pd.DataFrame(columns=list(output_spec.raw_columns))
+        return pd.DataFrame(columns=list(output_spec.group_by) + describe_cols)
 
     if any(ev.empty for _, ev in leg_results):
         return _empty_result()
@@ -829,7 +830,7 @@ def _collar_with_stock(
     if "delta_range_opt2" in result.columns:
         output["delta_range_leg3"] = result["delta_range_opt2"].values
 
-    return _format_output(output, params, triple_strike_internal_cols, external_cols)
+    return _format_output(output, params, output_spec)
 
 
 def _condor(
@@ -849,7 +850,7 @@ def _condor(
         kwargs.setdefault("leg4_delta", _DEFAULT_WING_DELTA)
     return _process_strategy(
         data,
-        internal_cols=quadruple_strike_internal_cols,
+        output=QUADRUPLE_OUTPUT,
         leg_def=leg_def,
         rules=_rule_iron_condor_strikes,
         join_on=_DEFAULT_JOIN_ON,
@@ -882,17 +883,11 @@ def _calendar_spread(
     if not same_strike:
         kwargs.setdefault("leg2_delta", _DEFAULT_ATM_DELTA)
 
-    internal_cols = (
-        calendar_spread_internal_cols if same_strike else diagonal_spread_internal_cols
-    )
-    external_cols = (
-        calendar_spread_external_cols if same_strike else diagonal_spread_external_cols
-    )
+    output_spec = CALENDAR_OUTPUT if same_strike else DIAGONAL_OUTPUT
 
     return _process_calendar_strategy(
         data,
-        internal_cols=internal_cols,
-        external_cols=external_cols,
+        output=output_spec,
         leg_def=leg_def,
         rules=_rule_expiration_ordering if same_strike else _rule_diagonal_spread,
         same_strike=same_strike,

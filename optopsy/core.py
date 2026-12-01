@@ -36,6 +36,7 @@ from .calendar import (
     _prepare_calendar_leg,
 )
 from .checks import _run_calendar_checks, _run_checks
+from .definitions import OutputSpec
 from .evaluation import (
     _calls,
     _evaluate_all_options,
@@ -240,7 +241,7 @@ def _process_strategy(
     *,
     params: dict[str, Any],
     leg_def: List[Tuple],
-    internal_cols: List[str],
+    output: OutputSpec,
     join_on: Optional[List[str]] = None,
     rules: Optional[Callable] = None,
 ) -> pd.DataFrame:
@@ -254,7 +255,7 @@ def _process_strategy(
         data: DataFrame containing raw option chain data
         params: Strategy parameters validated at this boundary.
         leg_def: Leg definitions.
-        internal_cols: Output columns.
+        output: Raw projection and aggregation groups.
         join_on: Columns used to match legs.
         rules: Optional strike constraints.
 
@@ -345,14 +346,6 @@ def _process_strategy(
             )
         leg_results.append(evaluated)
 
-    # Build external_cols with delta_range_legN
-    if len(leg_def) == 1:
-        external_cols = ["dte_range", "delta_range"]
-    else:
-        external_cols = ["dte_range"]
-        for idx in range(1, len(leg_def) + 1):
-            external_cols.append(f"delta_range_leg{idx}")
-
     # Commission is already a plain dict after _run_checks() -> model_dump()
     commission = params.get("commission")
 
@@ -440,7 +433,7 @@ def _process_strategy(
 
     # Compute interval bin columns once on the final result only when required
     # (skips pd.cut() overhead completely for raw=True / simulate() when unused).
-    need_dte_range = (not params["raw"]) or ("dte_range" in internal_cols)
+    need_dte_range = (not params["raw"]) or ("dte_range" in output.raw_columns)
     if need_dte_range and "dte_range" not in result.columns:
         result = _cut_options_by_dte(
             result, params["dte_interval"], params["max_entry_dte"]
@@ -464,8 +457,7 @@ def _process_strategy(
     return _format_output(
         result,
         params,
-        internal_cols,
-        external_cols,
+        output,
     )
 
 
@@ -474,8 +466,7 @@ def _process_calendar_strategy(
     *,
     params: dict[str, Any],
     leg_def: List[Tuple],
-    internal_cols: List[str],
-    external_cols: List[str],
+    output: OutputSpec,
     same_strike: bool = True,
     rules: Optional[Callable] = None,
 ) -> pd.DataFrame:
@@ -489,8 +480,7 @@ def _process_calendar_strategy(
         data: DataFrame containing raw option chain data
         params: Calendar strategy parameters.
         leg_def: Leg definitions.
-        internal_cols: Raw output columns.
-        external_cols: Grouping columns.
+        output: Raw projection and aggregation groups.
         same_strike: Whether legs share a strike.
         rules: Optional constraints.
 
@@ -511,9 +501,7 @@ def _process_calendar_strategy(
         raise ValueError("leg2_delta is required for diagonal strategies")
 
     def _fmt(df: pd.DataFrame) -> pd.DataFrame:
-        return _format_calendar_output(
-            df, params, internal_cols, external_cols, same_strike
-        )
+        return _format_calendar_output(df, params, output, same_strike)
 
     # Normalize dates/option_type once at the root without deep-copying unchanged columns.
     data = _normalize_input_data(data)
