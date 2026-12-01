@@ -356,3 +356,28 @@ missing from a nonempty raw result raise a descriptive error; empty results
 retain the declared column shape. The historical `*_internal_cols` and
 `*_external_cols` lists remain compatibility copies and must not be used to
 configure new engine code.
+
+## Strategy-to-simulator contract
+
+Every built-in `StrategySpec` declares a `TradeLayout`: `SINGLE`, `MULTI`, or
+`CALENDAR`. The simulator selects the matching normalization adapter directly.
+Custom strategies can opt into the same contract by supplying `trade_layout`
+when constructing a `StrategySpec`; existing callables and specifications
+without a layout retain the legacy column-detection adapter.
+
+`TradeSchema` in `optopsy.trade_schema` validates required raw price columns and
+real numeric dtype families before candidate selection. Additional feature
+columns are allowed. Entry dates may be explicit or derived from expiration
+and DTE, as documented by the schema's alternatives. Normalized trades have
+required datetime columns, signed `entry_cost`/`exit_proceeds`, and numeric
+returns and commission. Negative entry cost means a credit. Dates cannot be
+missing, and entry must not be after exit. Returns may remain NaN when the
+strategy deliberately guards an undefined return basis. Validation occurs at
+the simulation boundary; intermediate pricing/evaluation frames retain their
+own shapes and remain vectorized DataFrames.
+
+Candidate selection uses the declared layout's entry-price column and unsigned
+premium versus signed-cost convention, just like normalization. Extra feature
+columns must not change premium ranking or commission-adjusted returns. Resolved
+entry dates are checked before grouping, using the same explicit-date precedence
+as normalization; missing dates are errors rather than candidates to discard.
