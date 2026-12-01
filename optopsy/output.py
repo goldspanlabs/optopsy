@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
-from .definitions import describe_cols
+from .definitions import OutputSpec, describe_cols, require_columns
 from .filters import _cut_options_by_delta
 
 
@@ -114,8 +114,7 @@ def _group_by_intervals(
 def _format_output(
     data: pd.DataFrame,
     params: Dict[str, Any],
-    internal_cols: List[str],
-    external_cols: List[str],
+    output: OutputSpec,
 ) -> pd.DataFrame:
     """
     Format strategy output as either raw data or grouped statistics.
@@ -123,41 +122,24 @@ def _format_output(
     Args:
         data: DataFrame with strategy results
         params: Parameters including 'raw' and 'drop_nan' flags
-        internal_cols: Columns to include in raw output
-        external_cols: Columns to group by for statistics output
+        output: Required raw projection, optional fields, and grouping keys.
 
     Returns:
         Formatted DataFrame with either raw data or descriptive statistics
     """
     if params["raw"]:
-        cols = internal_cols.copy()
-        # Conditionally include optional columns when present in data
-        for opt_col in (
-            "implied_volatility_entry",
-            "delta_entry",
-            "total_commission",
-            "exit_type",
-            "_early_exit_date",
-        ):
-            if opt_col in data.columns and opt_col not in cols:
-                cols.append(opt_col)
-        # Include per-leg delta columns from delta-targeted path
-        for leg_idx in range(1, 5):
-            col = f"delta_entry_leg{leg_idx}"
-            if col in data.columns and col not in cols:
-                cols.append(col)
-        return data[cols].reset_index(drop=True)
-
+        return output.project_raw(data)
+    if not data.empty:
+        require_columns(data, output.group_by + ("pct_change",), "statistics input")
     return data.pipe(
-        _group_by_intervals, external_cols, params["drop_nan"]
+        _group_by_intervals, list(output.group_by), params["drop_nan"]
     ).reset_index()
 
 
 def _format_calendar_output(
     data: pd.DataFrame,
     params: Dict[str, Any],
-    internal_cols: List[str],
-    external_cols: List[str],
+    output: OutputSpec,
     same_strike: bool,
 ) -> pd.DataFrame:
     """
@@ -166,26 +148,16 @@ def _format_calendar_output(
     Args:
         data: DataFrame with strategy results
         params: Parameters including 'raw' and 'drop_nan' flags
-        internal_cols: Columns to include in raw output
-        external_cols: Columns to group by for statistics output
+        output: Required raw projection, optional fields, and grouping keys.
         same_strike: Whether this is a calendar spread (True) or diagonal spread (False)
 
     Returns:
         Formatted DataFrame with either raw data or descriptive statistics
     """
-    if data.empty:
-        if params["raw"]:
-            return pd.DataFrame(columns=internal_cols)
-        return pd.DataFrame(columns=external_cols + describe_cols)
-
     if params["raw"]:
-        # Return only the columns that exist in the data
-        available_cols = [c for c in internal_cols if c in data.columns]
-        # Conditionally include commission and early exit columns when present
-        for opt_col in ("total_commission", "exit_type", "_early_exit_date"):
-            if opt_col in data.columns and opt_col not in available_cols:
-                available_cols.append(opt_col)
-        return data[available_cols].reset_index(drop=True)
+        return output.project_raw(data)
+    if data.empty:
+        return pd.DataFrame(columns=list(output.group_by) + describe_cols)
 
     # Work with a copy to avoid modifying input
     data = data.copy()
@@ -220,5 +192,5 @@ def _format_calendar_output(
         )
 
     return data.pipe(
-        _group_by_intervals, external_cols, params["drop_nan"]
+        _group_by_intervals, list(output.group_by), params["drop_nan"]
     ).reset_index()
