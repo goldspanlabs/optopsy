@@ -250,3 +250,62 @@ def test_custom_selector_receives_correct_returns_despite_extra_prices(
     expected = run(candidate_trades)
     actual = run(candidate_trades.assign(total_entry_cost=[-1000.0, -0.1]))
     pd.testing.assert_frame_equal(actual.trade_log, expected.trade_log)
+
+
+@pytest.mark.parametrize("selected", [0, 1])
+def test_nullable_prices_and_guarded_returns_simulate_end_to_end(
+    candidate_trades, selected
+):
+    numeric = ("entry", "exit", "pct_change", "total_commission")
+    nullable = candidate_trades.astype({column: "Float64" for column in numeric})
+    nullable.loc[1, "pct_change"] = pd.NA
+    ordinary = nullable.astype({column: "float64" for column in numeric})
+
+    def run(raw):
+        def selector(candidates):
+            assert pd.api.types.is_numeric_dtype(candidates["pct_change"].dtype)
+            assert pd.isna(candidates["pct_change"].iloc[1])
+            return candidates.iloc[selected]
+
+        strategy = op.StrategySpec(
+            "nullable",
+            lambda data, **kwargs: raw.copy(),
+            trade_layout=TradeLayout.SINGLE,
+        )
+        return op.simulate(
+            pd.DataFrame({"input": [1]}), strategy, quantity=2, selector=selector
+        )
+
+    expected = run(ordinary)
+    actual = run(nullable)
+    pd.testing.assert_frame_equal(
+        actual.trade_log, expected.trade_log, check_dtype=False
+    )
+    assert actual.trade_log.commission.iloc[0] == pytest.approx(1.5)
+    assert actual.trade_log.realized_pnl.iloc[0] == pytest.approx(198.5)
+    if selected == 1:
+        assert pd.isna(actual.trade_log["pct_change"].iloc[0])
+    else:
+        assert actual.trade_log["pct_change"].iloc[0] == pytest.approx(198.5 / 200)
+
+
+@pytest.mark.parametrize("missing_fee", [False, True])
+def test_nullable_guarded_return_survives_builtin_selection(
+    candidate_trades, missing_fee
+):
+    numeric = ("entry", "exit", "pct_change", "total_commission")
+    raw = candidate_trades.astype({column: "Float64" for column in numeric})
+    raw.loc[0, "pct_change"] = pd.NA
+    if missing_fee:
+        raw.loc[0, "total_commission"] = pd.NA
+    strategy = op.StrategySpec(
+        "nullable", lambda data, **kwargs: raw.copy(), trade_layout=TradeLayout.SINGLE
+    )
+    result = op.simulate(
+        pd.DataFrame({"input": [1]}), strategy, quantity=2, selector="first"
+    )
+    assert len(result.trade_log) == 1
+    assert pd.isna(result.trade_log["pct_change"].iloc[0])
+    fee = 0 if missing_fee else 1.5
+    assert result.trade_log.commission.iloc[0] == pytest.approx(fee)
+    assert result.trade_log.realized_pnl.iloc[0] == pytest.approx(200 - fee)

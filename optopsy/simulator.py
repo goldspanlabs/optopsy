@@ -164,9 +164,21 @@ def _adjust_candidate_returns(
     if entry_col not in raw.columns:
         return raw
 
-    basis = pd.to_numeric(raw[entry_col], errors="coerce").abs()
-    fee = pd.to_numeric(raw["total_commission"], errors="coerce").fillna(0.0)
-    pct_change = pd.to_numeric(raw["pct_change"], errors="coerce")
+    # pandas 2.x nullable extension arrays can make np.where return object
+    # dtype. Normalize operands once, preserving guarded missing returns.
+    basis = (
+        pd.to_numeric(raw[entry_col], errors="coerce")
+        .abs()
+        .to_numpy(dtype=float, na_value=np.nan)
+    )
+    fee = (
+        pd.to_numeric(raw["total_commission"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=float, na_value=0.0)
+    )
+    pct_change = pd.to_numeric(raw["pct_change"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
     gross_pnl_per_contract = pct_change * basis + fee / 100
     denominator = basis * lot_size
     raw["pct_change"] = np.where(
