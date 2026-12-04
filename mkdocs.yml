@@ -47,6 +47,7 @@ nav:
       - Examples: examples.md
       - Data Management: data.md
       - AI Chat UI: chat-ui.md
+      - Contributing: contributing.md
   - Reference:
       - API Reference: api-reference.md
 

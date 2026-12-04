@@ -88,7 +88,29 @@ The provider is auto-detected if its `env_key` environment variable is set.
 
 ## Tool Plugins
 
-Each entry point must resolve to a callable returning:
+Each entry point resolves to a callable registrar. New plugins should return a
+typed `ToolRegistration` with one `ToolDefinition` per tool. The Pydantic model
+is used both to publish the OpenAI-compatible parameter schema and validate
+arguments at runtime:
+
+```python
+from pydantic import BaseModel
+from optopsy.plugins import ToolDefinition, ToolRegistration
+
+class MyToolArgs(BaseModel):
+    symbol: str
+
+def my_handler(arguments, dataset, signals, datasets, results, result):
+    ...
+
+def register_tools():
+    return ToolRegistration((
+        ToolDefinition("my_tool", my_handler, MyToolArgs, "Look up a symbol"),
+    ))
+```
+
+Handlers keep the six-argument signature shown above. Existing dictionary
+registrations remain supported for compatibility:
 
 ```python
 def register_tools():

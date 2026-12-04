@@ -110,17 +110,20 @@ def _rule_new_strategy_strikes(df: pd.DataFrame) -> pd.DataFrame:
     return df[mask]
 ```
 
-### 3. Update Column Definitions (if needed)
+### 3. Declare Output and Simulation Contracts
 
-If your strategy needs new column structures, add them to `definitions.py`:
+Strategy engines should use an immutable `OutputSpec` from
+`optopsy.definitions` to declare required raw columns, optional raw columns,
+and aggregation keys. Reuse the family specification when possible; use
+`dataclasses.replace` for strategy-specific grouping keys. The historical
+`*_internal_cols` and `*_external_cols` lists are compatibility copies and
+should not be used to configure new engine code.
 
-```python
-new_strategy_internal_cols: List[str] = [
-    "underlying_symbol",
-    "strike_leg1",
-    # ... other columns
-]
-```
+If the strategy supports `simulate()`, declare its `TradeLayout` (`SINGLE`,
+`MULTI`, or `CALENDAR`) in a `StrategySpec`. Its `TradeSchema` validates the
+raw price and date columns at the simulation boundary. Keep prices as
+vectorized DataFrame columns; normalized trades use signed `entry_cost` and
+`exit_proceeds` (negative `entry_cost` means a credit).
 
 ### 4. Export in `__init__.py`
 
@@ -381,3 +384,23 @@ premium versus signed-cost convention, just like normalization. Extra feature
 columns must not change premium ranking or commission-adjusted returns. Resolved
 entry dates are checked before grouping, using the same explicit-date precedence
 as normalization; missing dates are errors rather than candidates to discard.
+
+## Plugin tool contracts
+
+New Chat UI tool plugins should return a `ToolRegistration` containing
+`ToolDefinition` values from `optopsy.plugins`. Each definition binds the name,
+description, Pydantic argument model, and handler so the published schema and
+runtime validator come from the same model:
+
+```python
+from optopsy.plugins import ToolDefinition, ToolRegistration
+
+def register_tools():
+    return ToolRegistration((
+        ToolDefinition("my_tool", my_handler, MyToolArgs, "Describe my tool"),
+    ))
+```
+
+Existing dictionary registrations with `schemas`, `handlers`, `models`, and
+`descriptions` remain supported. Tool handlers keep the existing six-argument
+calling convention; see [Plugins](plugins.md#tool-plugins) for details.

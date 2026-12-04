@@ -112,7 +112,8 @@ results = op.iron_condor(data, raw=False)
 
 # Raw trade data
 trades = op.iron_condor(data, raw=True)
-# Output: ['expiration', 'strike_leg1', 'strike_leg2', 'entry', 'exit', 'pct_change', ...]
+# Output includes 'expiration', strike columns, 'total_entry_cost',
+# 'total_exit_proceeds', and 'pct_change'
 ```
 
 **Use Cases:**

@@ -236,6 +236,8 @@ When `raw=False` (default), strategies return aggregated statistics:
 - `50%`: Median return
 - `75%`: 75th percentile
 - `max`: Maximum return
+- `win_rate`: Fraction of non-missing trades with positive returns
+- `profit_factor`: Gross winning returns divided by absolute gross losing returns
 
 ### Raw Trade Data
 
@@ -246,11 +248,15 @@ When `raw=True`, strategies return individual trade details:
 - `expiration`: Option expiration date
 - `dte_entry`: Days to expiration at entry
 - `strike` / `strike_leg1`, `strike_leg2`, etc.: Strike prices
-- `entry`: Entry price/cost
-- `exit`: Exit price/proceeds
+- `entry` and `exit`: Single-leg option prices
+- `total_entry_cost` and `total_exit_proceeds`: Signed cash flows for multi-leg strategies
 - `pct_change`: Percentage return
 - `exit_type`: How the trade was closed (when early exits are enabled): `stop_loss`, `take_profit`, `max_hold`, or `expiration`
 - Additional strategy-specific columns
+
+Single-leg `entry` and `exit` values are option premiums; short strategies are
+signed when the simulator normalizes them. Multi-leg totals are already signed,
+with negative `total_entry_cost` representing a credit.
 
 ---
 
@@ -339,6 +345,23 @@ def long_calls(data: pd.DataFrame, **kwargs: Unpack[StrategyParamsDict]) -> pd.D
 | `Commission` | Commission fee structure with `per_contract`, `per_share`, `base_fee`, `min_fee` fields |
 | `SimulationResult` | Dataclass with `trade_log`, `equity_curve`, and `summary` |
 | `PortfolioResult` | Dataclass with combined portfolio results and per-leg `SimulationResult` |
+| `OutputSpec` | Immutable declaration of raw output columns and aggregation keys |
+| `StrategySpec` | Strategy metadata and optional simulator trade layout contract |
+| `TradeLayout` | Raw simulator layout: `SINGLE`, `MULTI`, or `CALENDAR` |
+| `TradeSchema` | Required columns and dtype validation at the simulation boundary |
+
+### Strategy and Trade Contracts
+
+These types are useful when adding strategies or integrating custom strategies
+with the simulator:
+
+::: optopsy.definitions.OutputSpec
+
+::: optopsy.strategy_specs.StrategySpec
+
+::: optopsy.trade_schema.TradeLayout
+
+::: optopsy.trade_schema.TradeSchema
 
 ### Using Type Hints
 
