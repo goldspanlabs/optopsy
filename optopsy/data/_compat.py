@@ -21,6 +21,6 @@ def import_optional_dependency(name: str) -> types.ModuleType:
         if exc.name == top_level_name:
             raise ImportError(
                 f"Missing optional dependency '{name}'. "
-                f"Install it with: pip install optopsy[data]"
+                f"Install it with: pip install optiontrading-amosave[data]"
             ) from None
         raise

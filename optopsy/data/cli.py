@@ -246,7 +246,7 @@ def _download_stocks_with_rich(symbol: str) -> None:
     except ImportError:
         console.print(
             "  [red]The 'yfinance' package is required to download stock data. "
-            "Install it with: pip install optopsy[data][/red]"
+            "Install it with: pip install optiontrading-amosave[data][/red]"
         )
         return
 

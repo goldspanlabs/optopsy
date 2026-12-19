@@ -13,11 +13,11 @@ WORKDIR /app
 
 # Install dependencies first (layer cache optimisation).
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --extra ui --no-dev --no-install-project
+RUN uv sync --frozen --extra live --no-dev --no-install-project
 
 # Copy source and install the project itself.
 COPY . .
-RUN uv sync --frozen --extra ui --no-dev
+RUN uv sync --frozen --extra live --no-dev
 
 # ---------------------------------------------------------------------------
 # Stage 2: Runtime
@@ -37,4 +37,4 @@ ENV PORT=8000
 
 EXPOSE ${PORT}
 
-CMD optopsy-chat run --host 0.0.0.0 --port ${PORT} --headless
+CMD ["sh", "-c", "optiontrading-api"]

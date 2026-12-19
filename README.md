@@ -1,22 +1,35 @@
-[![PyPI Downloads](https://static.pepy.tech/personalized-badge/optopsy?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/optopsy)
-![Badge](https://hitscounter.dev/api/hit?url=https%3A%2F%2Fgithub.com%2Fgoldspanlabs%2Foptopsy&label=Visitors&icon=suitcase-lg&color=%239ec5fe&message=&style=flat&tz=Canada%2FEastern)
-![Badge](https://hitscounter.dev/api/hit?url=https%3A%2F%2Fgoldspanlabs.github.io%2Foptopsy%2F&label=Docs&icon=github&color=%23d2f4ea&message=&style=flat&tz=Canada%2FEastern)
-[![PyPI version](https://badge.fury.io/py/optopsy.svg)](https://badge.fury.io/py/optopsy)
-[![Python](https://img.shields.io/pypi/pyversions/optopsy)](https://pypi.org/project/optopsy/)
+[![Python](https://img.shields.io/badge/python-3.12%E2%80%933.13-blue)](https://www.python.org/)
+[![Broker](https://img.shields.io/badge/broker-Zerodha%20Kite-orange)](https://kite.trade/)
 
 
 
 <img src="docs/assets/logo.png" alt="Optopsy" width="150">
 
-A nimble backtesting and statistics library for options strategies.
+Live Indian and international options trading, backtesting and strategy platform.
 
-Test the trade before the trade tests you. Optopsy runs your option strategies through a full simulator, with exit rules, costs, and Sharpe and CVaR. Pick from 40 built-in strategies, set strikes by delta, and filter entries with 80+ technical indicators.
+Test a strategy before entry, then execute it through an explicit live Kite
+workflow. OptionTrading.AmoSave combines Optopsy backtesting and simulation
+with broker-neutral trade plans, a FastAPI server and a React GUI.
 
 [Full Documentation](https://goldspanlabs.github.io/optopsy/) | [API Reference](https://goldspanlabs.github.io/optopsy/api-reference/) | [Examples](https://goldspanlabs.github.io/optopsy/examples/)
 
-## 🤖 Looking for AI/LLM integration?
+## Live Kite GUI
 
-[optopsy-mcp](https://github.com/goldspanlabs/optopsy-mcp) provides a high-performance MCP server for strategy screening and backtesting. Powered by a complete Rust rewrite of the Optopsy engine, it is specifically built for seamless interaction with Large Language Models.
+```bash
+uv sync --extra live
+cp .env.example .env
+optiontrading-api
+```
+
+In another terminal:
+
+```bash
+cd gui
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`.
 
 ## Features
 
@@ -61,10 +74,10 @@ Observed peak RSS was **361 MB** across the 1M-row 40-strategy sweep (175 MB Dat
 
 ```bash
 # Core library only (latest stable release)
-pip install optopsy
+pip install optiontrading-amosave
 
 # With Data CLI (download & cache market data)
-pip install optopsy[data]
+pip install optiontrading-amosave[data]
 ```
 
 **Requirements:** Python 3.12-3.13, Pandas 2.0+, NumPy 1.26+
@@ -74,7 +87,7 @@ pip install optopsy[data]
 Optopsy includes a standalone data CLI for downloading and caching historical market data.
 
 ```bash
-pip install optopsy[data]
+pip install optiontrading-amosave[data]
 
 # Download historical options data (requires EODHD_API_KEY)
 optopsy-data download SPY
@@ -93,6 +106,23 @@ optopsy-data cache clear
 ```
 
 Data is cached locally as Parquet files at `~/.optopsy/cache/`. Re-running download only fetches new data since your last download. See the [Data Management documentation](https://goldspanlabs.github.io/optopsy/data/) for full details.
+
+## Live Trade-Plan Contracts
+
+Optopsy provides broker-neutral contracts for applications that add their
+own live execution layer:
+
+- Historical option-chain and instrument provider interfaces
+- CSV/Parquet historical option-chain loading
+- Strategy-level signed net premium P&L
+- 25-premium-point target feasibility
+- Broker-neutral trade-leg and trade-plan types
+
+Optopsy does not place or cancel broker orders. Broker authentication,
+contract resolution, margin, fill reconciliation and kill-switch handling
+belong to the downstream application.
+
+See [Live Trade-Plan Contracts](docs/live-trading.md).
 
 ## Core Library Quick Start
 
@@ -179,7 +209,7 @@ The simulator works with all 40 strategies. It selects one trade per entry date,
 
 ## Star History
 
-[![Star History Chart](https://app.repohistory.com/api/svg?repo=goldspanlabs/optopsy&type=Date&background=FFFFFF&color=62C3F8)](https://app.repohistory.com/star-history)
+[![Star History Chart](https://app.repohistory.com/api/svg?repo=kosurucs/OptionTrading.AmoSave&type=Date&background=FFFFFF&color=62C3F8)](https://app.repohistory.com/star-history)
 
 ## Disclaimer
 

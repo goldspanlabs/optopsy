@@ -1,9 +1,9 @@
-site_name: Optopsy Documentation
-site_description: Options Backtesting Library for Python
+site_name: OptionTrading.AmoSave Documentation
+site_description: Live options trading and backtesting platform for Python
 site_author: Michael Chu
-site_url: https://goldspanlabs.github.io/optopsy/
-repo_url: https://github.com/goldspanlabs/optopsy
-repo_name: goldspanlabs/optopsy
+site_url: https://kosurucs.github.io/OptionTrading.AmoSave/
+repo_url: https://github.com/kosurucs/OptionTrading.AmoSave
+repo_name: kosurucs/OptionTrading.AmoSave
 
 theme:
   name: material
@@ -46,8 +46,20 @@ nav:
   - Guides:
       - Examples: examples.md
       - Data Management: data.md
-      - AI Chat UI: chat-ui.md
+      - Live Trade-Plan Contracts: live-trading.md
       - Contributing: contributing.md
+  - Architecture:
+      - Overview: architecture/index.md
+      - Live Options Architecture: architecture/LIVE_OPTIONS_ARCHITECTURE.md
+      - Implementation Validation: architecture/IMPLEMENTATION_VALIDATION.md
+      - Derivative Trading Agent Plan: architecture/DERIVATIVE_TRADING_AGENT_PLAN.md
+      - Backtest Implementation Plan: architecture/BACKTEST_IMPLEMENTATION_PLAN.md
+      - Historical Data Page: architecture/HISTORICAL_DATA_PAGE.md
+      - Historical Data Changes: architecture/HISTORICAL_DATA_CHANGES.md
+      - Algo Engine Design: architecture/ALGO_ENGINE_DESIGN.md
+      - Algo Engine v1.0: architecture/ALGO_ENGINE_DESIGN_v1.0.md
+      - Algo Engine v0.1: architecture/ALGO_ENGINE_DESIGN_v0.1.md
+      - TAFM Documentation Index: architecture/TAFM_DOCUMENTS_INDEX.md
   - Reference:
       - API Reference: api-reference.md
 

@@ -1,10 +1,14 @@
-# Optopsy
+# OptionTrading.AmoSave
 
-An AI-powered research and backtesting tool for options strategies.
+A live Indian and international options trading platform built around the
+Optopsy strategy engine.
 
-## What is Optopsy?
+## What is OptionTrading.AmoSave?
 
-Optopsy combines a Python backtesting engine with an optional conversational AI interface that fetches data from online or local sources, runs strategies, and interprets results — so you can go from *"How do 45-DTE iron condors on SPX perform with a 50% profit target and 2x stop loss vs holding to expiration?"* to detailed performance statistics in seconds, not spreadsheets.
+OptionTrading.AmoSave combines historical strategy backtesting, live option
+data, strategy-level premium P&L, Zerodha Kite execution and a React GUI.
+Broker execution is live-only and is never inferred from a conversational
+interface or a UI-only order payload.
 
 ## Key Features
 
@@ -21,9 +25,10 @@ Optopsy combines a Python backtesting engine with an optional conversational AI 
 - **Flexible Grouping** - Analyze results by DTE and delta intervals
 - **Any Data Source** - Works with any options data in CSV or DataFrame format
 - **Pandas Native** - Returns DataFrames that integrate with your existing workflow
-- **Data CLI** - Standalone `optopsy-data` CLI for [downloading and caching](data.md) historical options/stock data (no Chainlit needed)
+- **Data CLI** - Standalone `optopsy-data` CLI for [downloading and caching](data.md) historical options/stock data
 - **Plugin System** - Extend with custom strategies, signals, data providers, and auth via entry points
-- **AI Chat UI** - Interactive [AI-powered chat interface](chat-ui.md) with conversation starters, settings panel, and result caching
+- **Live Kite API** - Broker session, quote, instrument, margin and order services
+- **Live React GUI** - Option-chain view, leg builder, preview and execute workflow
 
 ## Quick Example
 
@@ -49,13 +54,13 @@ print(results)
 
 ```bash
 # Core library (strategies, signals, simulation, metrics)
-pip install optopsy
+pip install optiontrading-amosave
 
 # With Data CLI (download & cache market data)
-pip install optopsy[data]
+pip install optiontrading-amosave[data]
 
-# With AI Chat UI (includes data package)
-pip install optopsy[ui]
+# With live Kite API and GUI dependencies
+pip install optiontrading-amosave[live]
 ```
 
 **Requirements:** Python 3.12-3.13, Pandas 2.0+, NumPy 1.26+
@@ -66,7 +71,7 @@ pip install optopsy[ui]
 - Browse [Strategies](strategies.md) for available options strategies
 - Review [Parameters](parameters.md) for configuration options
 - Learn about [Entry Signals](entry-signals.md) for TA-based entry filtering
-- Try the [AI Chat UI](chat-ui.md) for natural language backtesting
+- Try the [Live Trade-Plan Contracts](live-trading.md) for strategy-level execution planning
 - Download and cache market data with the [Data CLI](data.md)
 - Extend with [Plugins](plugins.md) for custom strategies, signals, and providers
 - See [Examples](examples.md) for common use cases
@@ -78,4 +83,4 @@ Contributions are welcome! See the [Contributing Guide](contributing.md) for det
 
 ## License
 
-Optopsy is released under the AGPL-3.0 License. See the [GitHub repository](https://github.com/goldspanlabs/optopsy) for more information.
+OptionTrading.AmoSave is released under the AGPL-3.0 License. See the [GitHub repository](https://github.com/kosurucs/OptionTrading.AmoSave) for more information.

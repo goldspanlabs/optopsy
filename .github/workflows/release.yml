@@ -193,7 +193,7 @@ jobs:
           version = os.environ["VERSION"]
           lock = pathlib.Path("uv.lock")
           new, n = re.subn(
-              r'(\[\[package\]\]\nname = "optopsy"\nversion = ")[^"]+(")',
+              r'(\[\[package\]\]\nname = "optiontrading-amosave"\nversion = ")[^"]+(")',
               rf"\g<1>{version}\g<2>",
               lock.read_text(),
               count=1,

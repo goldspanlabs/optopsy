@@ -8,13 +8,13 @@ Install Optopsy using pip:
 
 ```bash
 # Core library (strategies, signals, simulation, metrics)
-pip install optopsy
+pip install optiontrading-amosave
 
-# With Data CLI (download & cache market data, no Chainlit needed)
-pip install optopsy[data]
+# With Data CLI
+pip install optiontrading-amosave[data]
 
-# With AI Chat UI (includes data package)
-pip install optopsy[ui]
+# With live Kite API and GUI dependencies
+pip install optiontrading-amosave[live]
 ```
 
 ### Requirements
@@ -27,9 +27,9 @@ pip install optopsy[ui]
 
 Optopsy is organized into three tiers:
 
-- **Core** (`optopsy`) — Strategies, entry signals, trade simulation, and risk metrics. No external data dependencies.
-- **Data** (`optopsy[data]`) — Standalone `optopsy-data` CLI for downloading historical options/stock data, provider system, and smart Parquet caching. See [Data Management](data.md).
-- **UI** (`optopsy[ui]`) — AI-powered chat interface for natural language backtesting. Includes the data package. See [AI Chat UI](chat-ui.md).
+- **Core** (`optopsy`) — Strategies, entry signals, trade simulation, risk metrics and live trade-plan contracts.
+- **Data** (`optiontrading-amosave[data]`) — Standalone `optopsy-data` CLI and historical data providers.
+- **Live** (`optiontrading-amosave[live]`) — Kite session, live API, broker mutation and reconciliation support.
 
 ## Data Format
 
@@ -185,7 +185,7 @@ This gives you every individual trade for custom analysis.
 - Learn about [strategy parameters](parameters.md)
 - Run full simulations with `simulate()` for equity curves and risk metrics — see [Examples](examples.md#strategy-simulation)
 - Filter entries with [technical analysis signals](entry-signals.md) including IV Rank and custom DataFrame signals
-- Try the [AI Chat UI](chat-ui.md) for natural language backtesting
+- Use the [Live Trade-Plan Contracts](live-trading.md) for strategy-level live planning
 - See more [examples](examples.md) with delta targeting, slippage, and risk metrics
 - Read the [API Reference](api-reference.md) for detailed function documentation
 

@@ -7,14 +7,14 @@ Thank you for your interest in contributing to Optopsy! This guide will help you
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/goldspanlabs/optopsy.git
-cd optopsy
+git clone https://github.com/kosurucs/OptionTrading.AmoSave.git
+cd OptionTrading.AmoSave
 ```
 
 ### 2. Install Dependencies
 
 ```bash
-uv sync --extra ui
+uv sync --extra live
 ```
 
 ### 3. Install Pre-commit Hooks

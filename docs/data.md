@@ -1,14 +1,14 @@
 # Data Management
 
-Optopsy includes a standalone data package for downloading, caching, and managing historical market data. It works independently of the AI Chat UI — no Chainlit dependency required.
+Optopsy includes a standalone data package for downloading, caching, and managing historical market data. It works independently of the live GUI and broker execution API.
 
 ## Installation
 
 ```bash
-pip install optopsy[data]
+pip install optiontrading-amosave[data]
 ```
 
-This installs the `optopsy-data` CLI and the provider/cache system. The `optopsy[ui]` extra includes the data package automatically.
+This installs the `optopsy-data` CLI and the provider/cache system. The `optiontrading-amosave[live]` extra includes live broker dependencies.
 
 ## CLI Reference
 

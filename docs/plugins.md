@@ -4,15 +4,13 @@ Optopsy supports extending its functionality through Python [entry points](https
 
 ## Entry Point Groups
 
-There are five plugin groups:
+The live project currently supports strategy, signal and data provider plugins:
 
 | Group | Purpose |
 |-------|---------|
 | `optopsy.strategies` | Add custom strategy functions |
 | `optopsy.signals` | Add custom entry/exit signal factories |
 | `optopsy.providers` | Add data provider backends |
-| `optopsy.tools` | Add Chat UI tools |
-| `optopsy.auth` | Add Chat UI authentication |
 
 All discovery is lazy and cached. A broken plugin is logged and skipped — it cannot crash the host application.
 
@@ -30,11 +28,6 @@ my_signals = "my_package:register_signals"
 [project.entry-points."optopsy.providers"]
 my_provider = "my_package:MyProvider"
 
-[project.entry-points."optopsy.tools"]
-my_tools = "my_package:register_tools"
-
-[project.entry-points."optopsy.auth"]
-my_auth = "my_package:register_auth"
 ```
 
 ## Strategy Plugins

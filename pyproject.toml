@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "optopsy"
+name = "optiontrading-amosave"
 version = "2.4.2"
-description = "A nimble backtesting and statistics library for options strategies"
+description = "Live Indian and international options trading, backtesting and strategy platform"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.12,<3.14"
@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/goldspanlabs/optopsy"
+Homepage = "https://github.com/kosurucs/OptionTrading.AmoSave"
 
 [project.optional-dependencies]
 docs = [
@@ -43,20 +43,32 @@ data = [
     "yfinance>=0.2.0,<2.0.0",
 ]
 ui = [
-    "optopsy[data]",
-    "chainlit>=1.0.0,<3.0.0",
-    "litellm>=1.0.0,<3.0.0",
-    "sqlalchemy>=2.0.0,<3.0.0",
-    "aiosqlite>=0.17.0,<1.0.0",
-    "asyncpg>=0.29.0,<1.0.0",
+    "kiteconnect>=5.0.0,<7.0.0",
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn[standard]>=0.29.0,<1.0.0",
+    "python-dotenv>=1.0.0,<2.0.0",
     "psycopg2-binary>=2.9.0,<3.0.0",
-    "greenlet>=3.0.0",
-    "plotly>=5.0.0,<7.0.0",
+]
+live = [
+    "pyarrow>=14.0.0",
+    "requests>=2.28.0,<3.0.0",
+    "yfinance>=0.2.0,<2.0.0",
+    "kiteconnect>=5.0.0,<7.0.0",
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn[standard]>=0.29.0,<1.0.0",
+    "python-dotenv>=1.0.0,<2.0.0",
+    "psycopg2-binary>=2.9.0,<3.0.0",
+    "cryptography>=43.0.0,<48.0.0",
+]
+gui = [
+    "kiteconnect>=5.0.0,<7.0.0",
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn[standard]>=0.29.0,<1.0.0",
 ]
 
 [project.scripts]
-optopsy-chat = "optopsy.ui.cli:main"
 optopsy-data = "optopsy.data.cli:main"
+optiontrading-api = "optopsy.live_server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["optopsy"]
@@ -71,15 +83,13 @@ select = ["E", "F", "I"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"optopsy/ui/agent.py" = ["E402"]
-"optopsy/ui/app.py" = ["E402"]
 "**/__init__.py" = ["F401"]
 "tests/*" = ["F403", "F405", "E712"]
 
 # --- ty ---
 
 [tool.ty.src]
-exclude = ["optopsy/ui/", "optopsy/data/"]
+exclude = ["optopsy/data/"]
 
 # --- pytest (was pytest.ini) ---
 

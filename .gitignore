@@ -60,6 +60,9 @@ chainlit.md
 
 # Optopsy data uploads
 optopsy_data/
+live_execution.sqlite3
+live_execution.sqlite3-shm
+live_execution.sqlite3-wal
 
 # MkDocs build output
 /site/

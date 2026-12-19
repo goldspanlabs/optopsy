@@ -15,10 +15,26 @@ Example:
     >>> data = op.csv_data('./SPX_2018.csv')
     >>> results = op.long_calls(data, max_entry_dte=60, exit_dte=30)
 
-For detailed documentation, visit: https://github.com/goldspanlabs/optopsy
+For detailed documentation, visit:
+https://github.com/kosurucs/OptionTrading.AmoSave
 """
 
 from .datafeeds import csv_data, load_cached_options, load_cached_stocks, options_data
+from .live import (
+    TARGET_PREMIUM_POINTS,
+    CSVHistoricalOptionChainProvider,
+    HistoricalOptionChainProvider,
+    HistoricalUnderlyingProvider,
+    InstrumentProvider,
+    InstrumentSpec,
+    ProviderResult,
+    ProviderStatus,
+    StrategyTradePlan,
+    TradeLeg,
+    build_strategy_trade_plan,
+    calculate_strategy_premium_pnl,
+    parse_option_chain_frame,
+)
 from .metrics import (
     calmar_ratio,
     compute_risk_metrics,
@@ -190,6 +206,19 @@ from .types import (
 )
 
 __all__ = [
+    "ProviderStatus",
+    "ProviderResult",
+    "InstrumentSpec",
+    "HistoricalOptionChainProvider",
+    "HistoricalUnderlyingProvider",
+    "InstrumentProvider",
+    "CSVHistoricalOptionChainProvider",
+    "TradeLeg",
+    "StrategyTradePlan",
+    "TARGET_PREMIUM_POINTS",
+    "build_strategy_trade_plan",
+    "calculate_strategy_premium_pnl",
+    "parse_option_chain_frame",
     "long_calls",
     "long_puts",
     "short_calls",

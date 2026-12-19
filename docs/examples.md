@@ -574,7 +574,7 @@ results = op.long_calls(options, entry_dates=entry_dates)
 
 Optopsy works with any historical options data in CSV or DataFrame format. Some sources:
 
-- [EODHD US Stock Options Data API](https://eodhd.com/financial-apis/options-data-api) - Built-in integration via the [Chat UI](chat-ui.md) (API key required)
+- [EODHD US Stock Options Data API](https://eodhd.com/financial-apis/options-data-api) - Historical option data provider (API key required)
 - [HistoricalOptionData.com](https://historicaloptiondata.com/) - Free samples available
 - [CBOE DataShop](https://datashop.cboe.com/) - Official exchange data
 - [Polygon.io](https://polygon.io/) - Options data API
@@ -585,5 +585,4 @@ Optopsy works with any historical options data in CSV or DataFrame format. Some 
 - Review [Strategy documentation](strategies.md) for specific strategy details
 - Check [Parameters](parameters.md) for all configuration options
 - Learn about [Entry Signals](entry-signals.md) for TA-based filtering
-- Try the [AI Chat UI](chat-ui.md) for natural language backtesting
 - See [API Reference](api-reference.md) for function signatures

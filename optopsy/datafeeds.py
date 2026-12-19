@@ -305,7 +305,7 @@ def load_cached_options(
     except ImportError as exc:
         raise ImportError(
             "pyarrow is required for load_cached_options. "
-            "Install it with: pip install optopsy[data]"
+            "Install it with: pip install optiontrading-amosave[data]"
         ) from exc
 
     store = get_store()
@@ -383,7 +383,7 @@ def load_cached_stocks(
     except ImportError as exc:
         raise ImportError(
             "pyarrow is required for load_cached_stocks. "
-            "Install it with: pip install optopsy[data]"
+            "Install it with: pip install optiontrading-amosave[data]"
         ) from exc
 
     store = get_store()
