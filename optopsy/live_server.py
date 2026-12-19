@@ -395,6 +395,64 @@ def _quote_fresh(timestamp: datetime | None, *, max_age_seconds: int) -> bool:
     return 0 <= age <= max_age_seconds
 
 
+def _exit_gtt_plan(
+    *,
+    entry_price: float,
+    side: str,
+    stop_loss: float | None,
+    take_profit: float | None,
+) -> list[dict[str, Any]]:
+    if stop_loss is None and take_profit is None:
+        return []
+    if not math.isfinite(entry_price) or entry_price <= 0:
+        raise ValueError("Exit protection requires a positive finite entry price.")
+
+    stop_value = None
+    target_value = None
+    if stop_loss is not None:
+        stop_value = (
+            entry_price + float(stop_loss)
+            if side == "BUY"
+            else entry_price - float(stop_loss)
+        )
+        if not math.isfinite(stop_value) or stop_value <= 0:
+            raise ValueError("Stop-loss produces a non-positive exit price.")
+    if take_profit is not None:
+        target_value = (
+            entry_price + float(take_profit)
+            if side == "BUY"
+            else entry_price - float(take_profit)
+        )
+        if not math.isfinite(target_value) or target_value <= 0:
+            raise ValueError("Take-profit produces a non-positive exit price.")
+
+    if stop_value is not None and target_value is not None:
+        return [
+            {
+                "trigger_type": "two-leg",
+                "trigger_values": sorted([stop_value, target_value]),
+                "exit_type": "BRACKET",
+            }
+        ]
+    if stop_value is not None:
+        return [
+            {
+                "trigger_type": "single",
+                "trigger_values": [stop_value],
+                "exit_type": "STOP",
+            }
+        ]
+    if target_value is not None:
+        return [
+            {
+                "trigger_type": "single",
+                "trigger_values": [target_value],
+                "exit_type": "TARGET",
+            }
+        ]
+    return []
+
+
 def _preview_hash(value: dict[str, Any]) -> str:
     canonical = json.dumps(
         value,
@@ -2758,6 +2816,21 @@ def create_app(
             exit_price = quote.bid if leg.side == "BUY" else quote.ask
             if exit_price is None or exit_price <= 0:
                 exit_price = quote.last_price
+            try:
+                _exit_gtt_plan(
+                    entry_price=float(entry_price),
+                    side=leg.side,
+                    stop_loss=leg.stop_loss,
+                    take_profit=leg.take_profit,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "LIVE_EXIT_PRICE_INVALID",
+                        "message": str(exc),
+                    },
+                ) from exc
 
             if leg.side == "BUY":
                 net_entry += entry_price * quantity
@@ -3146,6 +3219,22 @@ def create_app(
             )
             if executable_price is None or executable_price <= 0:
                 executable_price = live_quote.last_price
+            try:
+                _exit_gtt_plan(
+                    entry_price=float(executable_price),
+                    side=leg["side"],
+                    stop_loss=leg.get("stop_loss"),
+                    take_profit=leg.get("take_profit"),
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "LIVE_EXIT_PRICE_INVALID",
+                        "message": str(exc),
+                    },
+                ) from exc
+            revalidated_legs[-1]["entry_price"] = float(executable_price)
             revalidated_notional += abs(executable_price * quantity)
 
             basket_margin_orders.append(
@@ -3546,50 +3635,12 @@ def create_app(
                     leg.get("entry_price") or leg.get("limit_price") or 0
                 )
                 exit_side = "SELL" if leg["side"] == "BUY" else "BUY"
-                exit_gtts: list[dict[str, Any]] = []
-                stop_value = None
-                target_value = None
-                if stop_loss is not None:
-                    stop_value = (
-                        entry_price + float(stop_loss)
-                        if leg["side"] == "BUY"
-                        else entry_price - float(stop_loss)
-                    )
-                if take_profit is not None:
-                    target_value = (
-                        entry_price + float(take_profit)
-                        if leg["side"] == "BUY"
-                        else entry_price - float(take_profit)
-                    )
-                if (
-                    stop_value is not None
-                    and stop_value > 0
-                    and target_value is not None
-                    and target_value > 0
-                ):
-                    exit_gtts.append(
-                        {
-                            "trigger_type": "two-leg",
-                            "trigger_values": sorted([stop_value, target_value]),
-                            "exit_type": "BRACKET",
-                        }
-                    )
-                elif stop_value is not None and stop_value > 0:
-                    exit_gtts.append(
-                        {
-                            "trigger_type": "single",
-                            "trigger_values": [stop_value],
-                            "exit_type": "STOP",
-                        }
-                    )
-                elif target_value is not None and target_value > 0:
-                    exit_gtts.append(
-                        {
-                            "trigger_type": "single",
-                            "trigger_values": [target_value],
-                            "exit_type": "TARGET",
-                        }
-                    )
+                exit_gtts = _exit_gtt_plan(
+                    entry_price=entry_price,
+                    side=leg["side"],
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                )
                 leg["exit_gtts"] = []
                 for exit_gtt in exit_gtts:
                     try:

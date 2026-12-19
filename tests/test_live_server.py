@@ -332,6 +332,42 @@ def test_live_preview_requires_sl_trigger_and_limit_prices():
     assert exc_info.value.detail["code"] == "LIMIT_PRICE_REQUIRED"
 
 
+@pytest.mark.parametrize(
+    ("side", "exit_values"),
+    [
+        ("BUY", {"stop_loss": -80.0}),
+        ("SELL", {"take_profit": 80.0}),
+    ],
+)
+def test_live_preview_rejects_non_positive_exit_prices(side, exit_values):
+    app = create_app(FakeBroker())
+    preview_endpoint = next(
+        route.endpoint for route in app.routes if route.path == "/api/live/preview"
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        preview_endpoint(
+            LivePreviewRequest(
+                exchange="NFO",
+                underlying="NIFTY",
+                strategy="TAFM_OPTION_STRATEGY",
+                legs=[
+                    LiveLegRequest(
+                        exchange="NFO",
+                        tradingsymbol="NIFTY25DEC25000CE",
+                        side=side,
+                        lots=1,
+                        **exit_values,
+                    )
+                ],
+                idempotency_key=f"invalid-exit-{side}",
+            )
+        )
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail["code"] == "LIVE_EXIT_PRICE_INVALID"
+
+
 def test_kite_exchange_request_accepts_callback_url():
     payload = KiteExchangeRequest(
         callback_url="http://127.0.0.1:5173/login?status=success&request_token=abc123",
@@ -965,6 +1001,75 @@ def test_live_execute_requires_preview_hash(monkeypatch):
         assert exc.detail["code"] == "LIVE_PREVIEW_HASH_MISMATCH"
     else:
         raise AssertionError("A mismatched preview hash must be rejected")
+
+
+def test_live_execute_rejects_exit_price_invalidated_by_fresh_quote(monkeypatch):
+    class MovingQuoteBroker(FakeBroker):
+        def __init__(self):
+            self.quote_calls = 0
+            self.place_calls = 0
+
+        def quote(self, exchange, tradingsymbol):
+            self.quote_calls += 1
+            price = 75.0 if self.quote_calls == 1 else 40.0
+            quote = super().quote(exchange, tradingsymbol)
+            quote.last_price = price
+            quote.bid = price
+            quote.ask = price
+            quote.timestamp = datetime.now(timezone.utc)
+            return quote
+
+        def place_order(self, request):
+            self.place_calls += 1
+            return "ORDER-SHOULD-NOT-BE-PLACED"
+
+    monkeypatch.setenv("KITE_API_KEY", "test-key")
+    monkeypatch.setenv("KITE_API_SECRET", "test-secret")
+    monkeypatch.setenv("LIVE_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("LIVE_KILL_SWITCH", "false")
+    monkeypatch.setenv("LIVE_REQUIRE_MARKET_HOURS", "false")
+    broker = MovingQuoteBroker()
+    repository = LiveExecutionRepository(":memory:")
+    app = create_app(broker, repository)
+    preview_endpoint = next(
+        route.endpoint for route in app.routes if route.path == "/api/live/preview"
+    )
+    preview = preview_endpoint(
+        LivePreviewRequest(
+            exchange="NFO",
+            underlying="NIFTY",
+            strategy="long_call",
+            legs=[
+                LiveLegRequest(
+                    exchange="NFO",
+                    tradingsymbol="NIFTY25DEC25000CE",
+                    side="BUY",
+                    lots=1,
+                    stop_loss=-50.0,
+                )
+            ],
+            idempotency_key="invalid-fresh-exit-price",
+        )
+    )
+    preview["preview_hash"] = "1" * 64
+    repository.save_intent(preview)
+    execute_endpoint = next(
+        route.endpoint for route in app.routes if route.path == "/api/live/execute"
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        execute_endpoint(
+            LiveExecuteRequest(
+                preview_id=preview["preview_id"],
+                idempotency_key=preview["idempotency_key"],
+                preview_hash=preview["preview_hash"],
+            )
+        )
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail["code"] == "LIVE_EXIT_PRICE_INVALID"
+    assert broker.place_calls == 0
+    assert repository.get_intent(preview["intent_id"])["status"] == "VALIDATED"
 
 
 def test_live_execute_preflight_rejection_preserves_validated_state(monkeypatch):
