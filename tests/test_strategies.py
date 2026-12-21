@@ -531,6 +531,28 @@ def test_covered_call_with_yfinance_format(multi_strike_data):
     assert results.iloc[0]["strike_leg1"] == 212.5
 
 
+@pytest.mark.parametrize("strategy", [covered_call, protective_put, collar])
+@pytest.mark.parametrize("with_underlying_price", [True, False])
+def test_stock_data_split_adjusted_raises(
+    multi_strike_data, strategy, with_underlying_price
+):
+    """Closes adjusted for a later 4:1 split don't match as-traded strikes."""
+    data = multi_strike_data
+    if with_underlying_price:
+        data = data.assign(underlying_price=212.5)
+    else:
+        data = data.drop(columns="underlying_price", errors="ignore")
+    yf_stock = pd.DataFrame(
+        {"Close": [212.5 / 4, 215.0 / 4]},
+        index=pd.DatetimeIndex(
+            [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            name="Date",
+        ),
+    )
+    with pytest.raises(ValueError, match="0.25x the underlying price"):
+        strategy(data, stock_data=yf_stock)
+
+
 def test_protective_put_with_yfinance_format(multi_strike_data):
     """Protective put accepts yfinance-style DataFrame."""
     yf_stock = pd.DataFrame(

@@ -12,7 +12,7 @@ We recommend [yfinance](https://github.com/ranaroussi/yfinance) for downloading 
 pip install yfinance
 ```
 
-The `stock_data` parameter accepts yfinance output directly — no manual transformation needed:
+The `stock_data` parameter accepts yfinance output directly for symbols that haven't split since the backtest dates:
 
 ```python
 import yfinance as yf
@@ -25,6 +25,15 @@ results = op.covered_call(data, stock_data=stock)
 ```
 
 Any DataFrame with a `close`/`Close` column and dates (as index or column) will work. The `underlying_symbol` is inferred from the options data for single-symbol datasets.
+
+!!! warning "Splits after the backtest period"
+    Yahoo adjusts past closes for every later split, also with `auto_adjust=False`, while strikes and premiums in an option chain stay as traded. If the stock has split since your backtest dates, the two don't match and a `ValueError` is raised. Pass closes as they traded instead, for example from the chain's `underlying_price` column:
+
+    ```python
+    stock = data[["underlying_symbol", "quote_date", "underlying_price"]].rename(
+        columns={"underlying_price": "close"}
+    )
+    ```
 
 !!! note "Synthetic Fallback"
     When `stock_data` is omitted, covered strategies use deep ITM calls as synthetic stock positions. This is useful when you only have options data available.

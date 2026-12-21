@@ -355,6 +355,42 @@ def _normalize_stock_data(
     )
 
 
+def _check_price_basis(stock_prices: pd.DataFrame, options_data: pd.DataFrame) -> None:
+    """Raise when stock closes are not on the price basis of the option chain.
+
+    Yahoo adjusts past closes for every later split, while strikes and premiums
+    stay as traded.  The chain's reference price is ``underlying_price`` when
+    present, otherwise the strike nearest to 0.50 absolute delta.
+    """
+    keys = ["underlying_symbol", "quote_date"]
+    if "underlying_price" in options_data.columns:
+        reference = options_data[[*keys, "underlying_price"]].rename(
+            columns={"underlying_price": "_reference"}
+        )
+    else:
+        distance = (options_data["delta"].abs() - 0.5).abs()
+        reference = (
+            options_data.assign(_distance=distance)[distance <= 0.15]
+            .sort_values("_distance")
+            .rename(columns={"strike": "_reference"})[[*keys, "_reference"]]
+        )
+    reference = reference.drop_duplicates(keys)
+
+    matched = stock_prices.merge(reference, on=keys)
+    ratios = (
+        (matched["close"] / matched["_reference"])
+        .groupby(matched["underlying_symbol"], observed=True)
+        .median()
+    )
+    for symbol, ratio in ratios.items():
+        if ratio < 0.75 or ratio > 1.33:
+            raise ValueError(
+                f"stock_data closes for {symbol} are {ratio:.2f}x the underlying "
+                "price of the option chain. Split-adjusted closes (yfinance) can't be "
+                "combined with as-traded strikes, pass closes as they traded."
+            )
+
+
 def _match_stock_prices(
     result: pd.DataFrame,
     stock_data: pd.DataFrame,
@@ -368,6 +404,7 @@ def _match_stock_prices(
     ``_stock_exit`` columns.
     """
     stock_prices = _normalize_stock_data(stock_data, options_data)
+    _check_price_basis(stock_prices, options_data)
 
     entry_map = stock_prices.rename(
         columns={"quote_date": "quote_date_entry", "close": "_stock_entry"}
