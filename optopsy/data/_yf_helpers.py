@@ -19,6 +19,17 @@ _yf_cache = get_store()
 _YF_CACHE_CATEGORY = "yf_stocks"
 _YF_DEDUP_COLS = ["date"]
 
+# Cached rows fetched again on a warm cache to detect readjusted prices.
+_YF_OVERLAP_ROWS = 6
+
+
+def _price_basis_changed(cached: pd.DataFrame, fresh: pd.DataFrame) -> bool:
+    """Return True when closes already in the cache were readjusted by Yahoo."""
+    # The newest cached bar may have been stored intraday, so it is not compared.
+    both = cached.iloc[:-1].merge(fresh, on="date", suffixes=("_old", "_new"))
+    ratio = both["close_new"] / both["close_old"]
+    return bool(((ratio - 1).abs() > 1e-4).any())
+
 
 def _snap_to_weekday(dt: date, *, forward: bool = False) -> date:
     """Snap a date to the nearest weekday (Mon–Fri).
@@ -42,9 +53,11 @@ def _yf_fetch_and_cache(
     """Fetch missing yfinance data and update the cache.
 
     On cold cache, fetches everything with ``period="max"``.  On warm cache,
-    fetches only the tail from ``cache_max + 1`` to *end_dt* (the only gap
-    worth considering — yfinance returns all available data on first fetch,
-    so interior gaps are just non-trading days).
+    fetches only the tail up to *end_dt* (the only gap worth considering —
+    yfinance returns all available data on first fetch, so interior gaps are
+    just non-trading days).  The tail overlaps the last cached rows: Yahoo
+    readjusts the whole history after a split or dividend, and when the
+    overlapping closes differ the full history is fetched again.
 
     Returns the updated cached DataFrame, or None when yfinance returns no
     data on a cold cache.  Exceptions from yfinance (``OSError``,
@@ -62,10 +75,12 @@ def _yf_fetch_and_cache(
         raw = yf.download(symbol, period="max", progress=False)
     else:
         cache_max = pd.to_datetime(cached["date"]).dt.date.max()
-        fetch_start = _snap_to_weekday(cache_max + timedelta(days=1), forward=True)
-        if fetch_start > end_dt:
+        if _snap_to_weekday(cache_max + timedelta(days=1), forward=True) > end_dt:
             _log.info("Cache for %s is up to date, skipping yfinance", symbol)
             return cached
+        # Overlap the cached tail so a changed price basis can be detected.
+        overlap = cached.sort_values("date").tail(_YF_OVERLAP_ROWS)
+        fetch_start = pd.to_datetime(overlap["date"]).dt.date.min()
         _log.info(
             "Fetching %s stock data from %s to %s",
             symbol,
@@ -78,6 +93,11 @@ def _yf_fetch_and_cache(
             end=str(end_dt + timedelta(days=1)),
             progress=False,
         )
+        if not raw.empty and _price_basis_changed(
+            overlap, _normalise_yf_df(raw, symbol)
+        ):
+            _log.info("%s was re-adjusted since last download, refetching", symbol)
+            raw = yf.download(symbol, period="max", progress=False)
 
     if not raw.empty:
         new_data = _normalise_yf_df(raw, symbol)

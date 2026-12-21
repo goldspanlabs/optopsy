@@ -118,23 +118,18 @@ def test_fresh_cache_skips_fetch(tmp_path):
 
 
 def test_stale_cache_fetches_incremental(tmp_path):
-    """When cache is stale, only the gap between cache max and today is fetched."""
+    """When cache is stale, only the overlap and the gap up to today are fetched."""
     cache = ParquetCache(str(tmp_path))
     cache_end = date.today() - timedelta(days=10)
     cached_df = _make_cached_df("SPY", date(2020, 1, 1), cache_end)
     cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
-    # _make_cached_df uses freq="B" (business days), so the actual last date
-    # may be earlier than cache_end if it falls on a weekend.
-    # _yf_fetch_and_cache snaps both end_dt (backward) and fetch_start
-    # (forward) to weekdays, so expected values must account for that.
-    from optopsy.data._yf_helpers import _snap_to_weekday
+    # The last cached rows are fetched again to detect readjusted prices, and
+    # _yf_fetch_and_cache snaps end_dt backward to a weekday.
+    from optopsy.data._yf_helpers import _YF_OVERLAP_ROWS, _snap_to_weekday
 
-    actual_cache_max = pd.to_datetime(cached_df["date"]).dt.date.max()
+    expected_start = str(cached_df["date"].iloc[-_YF_OVERLAP_ROWS].date())
     snapped_end = _snap_to_weekday(date.today())
-    expected_start = str(
-        _snap_to_weekday(actual_cache_max + timedelta(days=1), forward=True)
-    )
     expected_end = str(snapped_end + timedelta(days=1))
 
     with patch("yfinance.download") as mock_dl:
