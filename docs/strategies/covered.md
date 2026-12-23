@@ -35,6 +35,8 @@ Any DataFrame with a `close`/`Close` column and dates (as index or column) will 
     )
     ```
 
+    Closes are compared on every entry and exit date. Dates without an `underlying_price` use put-call parity, which needs a call and a put quote at the same strike. If a date has neither, a warning says its close wasn't compared.
+
 !!! note "Synthetic Fallback"
     When `stock_data` is omitted, covered strategies use deep ITM calls as synthetic stock positions. This is useful when you only have options data available.
 

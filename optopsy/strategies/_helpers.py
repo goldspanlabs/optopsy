@@ -11,6 +11,7 @@ pass raw user ``kwargs`` through to ``_process_strategy()`` /
 """
 
 import inspect
+import warnings
 from dataclasses import replace
 from enum import Enum
 from typing import List, Optional, Tuple, Unpack
@@ -34,7 +35,7 @@ from ..definitions import (
     TRIPLE_OUTPUT,
     describe_cols,
 )
-from ..evaluation import _evaluate_all_options, _puts
+from ..evaluation import _calls, _evaluate_all_options, _puts
 from ..output import _format_output
 from ..pricing import (
     _calculate_commission,
@@ -355,40 +356,79 @@ def _normalize_stock_data(
     )
 
 
-def _check_price_basis(stock_prices: pd.DataFrame, options_data: pd.DataFrame) -> None:
-    """Raise when stock closes are not on the price basis of the option chain.
+def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Series:
+    """Return the underlying price per symbol and date, read from the option chain.
 
-    Yahoo adjusts past closes for every later split, while strikes and premiums
-    stay as traded.  The chain's reference price is ``underlying_price`` when
-    present, otherwise the strike nearest to 0.50 absolute delta.
+    Uses ``underlying_price`` where the chain has it.  Other dates take
+    ``strike + call - put`` (put-call parity) in the nearest expiration, as the
+    median over the strikes that have both a call and a put quote.  Dates with
+    neither are left out.
     """
     keys = ["underlying_symbol", "quote_date"]
-    if "underlying_price" in options_data.columns:
-        reference = options_data[[*keys, "underlying_price"]].rename(
-            columns={"underlying_price": "_reference"}
-        )
-    else:
-        distance = (options_data["delta"].abs() - 0.5).abs()
-        reference = (
-            options_data.assign(_distance=distance)[distance <= 0.15]
-            .sort_values("_distance")
-            .rename(columns={"strike": "_reference"})[[*keys, "_reference"]]
-        )
-    reference = reference.drop_duplicates(keys)
+    chain = options_data.merge(dates[keys].drop_duplicates(), on=keys)
 
-    matched = stock_prices.merge(reference, on=keys)
-    ratios = (
-        (matched["close"] / matched["_reference"])
-        .groupby(matched["underlying_symbol"], observed=True)
-        .median()
+    pair_keys = [*keys, "expiration", "strike"]
+    chain["_mid"] = (chain["bid"] + chain["ask"]) / 2
+    quoted = chain[chain["_mid"] > 0]
+    pairs = _calls(quoted)[[*pair_keys, "_mid"]].merge(
+        _puts(quoted)[[*pair_keys, "_mid"]], on=pair_keys, suffixes=("_call", "_put")
     )
-    for symbol, ratio in ratios.items():
-        if ratio < 0.75 or ratio > 1.33:
-            raise ValueError(
-                f"stock_data closes for {symbol} are {ratio:.2f}x the underlying "
-                "price of the option chain. Split-adjusted closes (yfinance) can't be "
-                "combined with as-traded strikes, pass closes as they traded."
-            )
+    nearest = pairs.groupby(keys, observed=True)["expiration"].transform("min")
+    pairs = pairs[pairs["expiration"] == nearest]
+    pairs = pairs.assign(_spot=pairs["strike"] + pairs["_mid_call"] - pairs["_mid_put"])
+    spot = pairs.groupby(keys, observed=True)["_spot"].median()
+
+    if "underlying_price" in chain.columns:
+        given = chain[chain["underlying_price"] > 0]
+        spot = (
+            given.groupby(keys, observed=True)["underlying_price"]
+            .median()
+            .combine_first(spot)
+        )
+    return spot.rename("_spot")
+
+
+def _check_price_basis(result: pd.DataFrame, options_data: pd.DataFrame) -> None:
+    """Raise when matched stock closes are not on the price basis of the chain.
+
+    Yahoo adjusts past closes for every later split, while strikes and premiums
+    stay as traded.  Every entry and exit date is compared on its own, because a
+    backtest that spans a split has wrong closes only before it.
+    """
+    keys = ["underlying_symbol", "quote_date"]
+    closes = pd.concat(
+        [
+            result[["underlying_symbol", f"quote_date_{side}", f"_stock_{side}"]]
+            .drop_duplicates()
+            .set_axis([*keys, "close"], axis=1)
+            for side in ("entry", "exit")
+        ]
+    ).drop_duplicates(keys)
+    closes = closes.merge(
+        _chain_spot_prices(options_data, closes).reset_index(), on=keys, how="left"
+    ).sort_values(keys)
+
+    ratio = closes["close"] / closes["_spot"]
+    wrong = closes[(ratio < 0.75) | (ratio > 1.33)]
+    if not wrong.empty:
+        first = wrong.iloc[0]
+        raise ValueError(
+            f"stock_data doesn't match the option chain on {len(wrong)} of "
+            f"{len(closes)} dates, first {first['underlying_symbol']} on "
+            f"{first['quote_date']:%Y-%m-%d}: close {first['close']:.2f}, "
+            f"underlying {first['_spot']:.2f}. Split-adjusted closes (yfinance) "
+            "can't be combined with as-traded strikes, pass closes as they traded."
+        )
+
+    unchecked = int(closes["_spot"].isna().sum())
+    if unchecked:
+        warnings.warn(
+            f"stock_data closes on {unchecked} of {len(closes)} dates could not be "
+            "compared with the option chain: it has no underlying_price and no "
+            "strike with both a call and a put quote on those dates.",
+            UserWarning,
+            stacklevel=2,
+        )
 
 
 def _match_stock_prices(
@@ -404,7 +444,6 @@ def _match_stock_prices(
     ``_stock_exit`` columns.
     """
     stock_prices = _normalize_stock_data(stock_data, options_data)
-    _check_price_basis(stock_prices, options_data)
 
     entry_map = stock_prices.rename(
         columns={"quote_date": "quote_date_entry", "close": "_stock_entry"}
@@ -419,6 +458,7 @@ def _match_stock_prices(
     result = result.merge(
         exit_map, on=["underlying_symbol", "quote_date_exit"], how="inner"
     )
+    _check_price_basis(result, options_data)
     return result
 
 

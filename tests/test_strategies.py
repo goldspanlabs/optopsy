@@ -549,8 +549,97 @@ def test_stock_data_split_adjusted_raises(
             name="Date",
         ),
     )
-    with pytest.raises(ValueError, match="0.25x the underlying price"):
+    with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
         strategy(data, stock_data=yf_stock)
+
+
+def test_stock_data_adjusted_before_split_only_raises(multi_strike_data):
+    """Correct closes after a split don't hide the adjusted ones before it."""
+    prices = ["strike", "bid", "ask"]
+    chains, closes = [multi_strike_data], {}
+    for days in (60, 120, 180):
+        after = multi_strike_data.copy()
+        after[["quote_date", "expiration"]] += pd.Timedelta(days=days)
+        after[prices] /= 4
+        chains.append(after)
+    for days in (0, 60, 120, 180):
+        shift = pd.Timedelta(days=days)
+        closes[datetime.datetime(2018, 1, 1) + shift] = 212.5 / 4
+        closes[datetime.datetime(2018, 1, 31) + shift] = 215.0 / 4
+    stock = pd.DataFrame({"date": list(closes), "close": list(closes.values())})
+    with pytest.raises(ValueError, match="2 of 8 dates, first SPX on 2018-01-01"):
+        covered_call(pd.concat(chains, ignore_index=True), stock_data=stock)
+
+
+@pytest.mark.parametrize("missing", ["first_rows", "all_rows"])
+def test_stock_data_split_adjusted_raises_with_nan_underlying(
+    multi_strike_data, missing
+):
+    """Missing underlying_price values don't turn the comparison off."""
+    data = multi_strike_data.assign(underlying_price=212.5)
+    if missing == "all_rows":
+        data["underlying_price"] = float("nan")
+    else:
+        first_rows = data.groupby("quote_date").head(1).index
+        data.loc[first_rows, "underlying_price"] = float("nan")
+    stock = pd.DataFrame(
+        {
+            "date": [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            "close": [212.5 / 4, 215.0 / 4],
+        }
+    )
+    with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+        covered_call(data, stock_data=stock)
+
+
+def test_stock_data_unchecked_dates_warn(multi_strike_data, stock_data_multi_strike):
+    """A chain with calls only and no underlying_price can't confirm the closes."""
+    calls = multi_strike_data[multi_strike_data["option_type"].str.startswith("c")]
+    with pytest.warns(UserWarning, match="closes on 2 of 2 dates could not be"):
+        results = covered_call(calls, stock_data=stock_data_multi_strike, raw=True)
+    assert len(results) == 1
+
+
+def test_stock_data_as_traded_long_dated_chain():
+    """One year out at 80% volatility the 0.50 delta strike is far above spot."""
+    expiration = datetime.datetime(2019, 1, 1)
+    dates = [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)]
+    quotes = [
+        ("call", dates[0], 100.0, 32.82, 0.68),
+        ("call", dates[0], 145.0, 20.78, 0.50),
+        ("put", dates[0], 100.0, 27.94, -0.32),
+        ("put", dates[0], 145.0, 58.71, -0.50),
+        ("call", dates[1], 100.0, 34.19, 0.69),
+        ("call", dates[1], 145.0, 21.29, 0.50),
+        ("put", dates[1], 100.0, 25.70, -0.31),
+        ("put", dates[1], 145.0, 55.79, -0.50),
+    ]
+    data = pd.DataFrame(
+        [
+            ("SPX", kind, expiration, date, strike, mid - 0.05, mid + 0.05, delta)
+            for kind, date, strike, mid, delta in quotes
+        ],
+        columns=[
+            "underlying_symbol",
+            "option_type",
+            "expiration",
+            "quote_date",
+            "strike",
+            "bid",
+            "ask",
+            "delta",
+        ],
+    )
+    stock = pd.DataFrame({"date": dates, "close": [100.0, 104.0]})
+    results = covered_call(
+        data,
+        stock_data=stock,
+        raw=True,
+        max_entry_dte=365,
+        exit_dte=335,
+        leg2_delta={"target": 0.5, "min": 0.4, "max": 0.6},
+    )
+    assert results["strike_leg2"].tolist() == [145.0]
 
 
 def test_protective_put_with_yfinance_format(multi_strike_data):
