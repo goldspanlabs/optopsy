@@ -359,6 +359,8 @@ def _normalize_stock_data(
 # Put-call parity without rates and dividends is off by a few percent at most
 # within half a year.
 _PARITY_MAX_DTE = 180
+# That error grows with the strike, so strikes far above the price are not used.
+_PARITY_MAX_STRIKE_RATIO = 4
 
 
 def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Series:
@@ -368,8 +370,8 @@ def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Se
     ``strike + call - put`` (put-call parity) in the nearest expiration, as the
     median over the strikes that have both a call and a put quote.  A zero quote
     counts on the expiration date, where out-of-the-money options are worthless.
-    Dates with neither, or with expirations beyond ``_PARITY_MAX_DTE`` only, are
-    left out.
+    Dates with neither, or with only expirations beyond ``_PARITY_MAX_DTE`` or
+    strikes above ``_PARITY_MAX_STRIKE_RATIO`` times the result, are left out.
     """
     keys = ["underlying_symbol", "quote_date"]
     chain = options_data.merge(dates[keys].drop_duplicates(), on=keys)
@@ -388,9 +390,10 @@ def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Se
         (mids.min(axis=1, skipna=False) > 0)
         | (at_expiration & (mids.max(axis=1, skipna=False) > 0))
     ]
+    pairs = pairs.assign(_spot=pairs["strike"] + pairs["_mid_call"] - pairs["_mid_put"])
+    pairs = pairs[pairs["strike"] <= _PARITY_MAX_STRIKE_RATIO * pairs["_spot"]]
     nearest = pairs.groupby(keys, observed=True)["expiration"].transform("min")
     pairs = pairs[pairs["expiration"] == nearest]
-    pairs = pairs.assign(_spot=pairs["strike"] + pairs["_mid_call"] - pairs["_mid_put"])
     spot = pairs.groupby(keys, observed=True)["_spot"].median()
 
     if "underlying_price" in chain.columns:
@@ -441,7 +444,8 @@ def _check_price_basis(result: pd.DataFrame, options_data: pd.DataFrame) -> None
             f"stock_data closes on {unchecked} of {len(closes)} dates could not be "
             "compared with the option chain: it has no underlying_price and no "
             "strike with both a call and a put quote within "
-            f"{_PARITY_MAX_DTE} days to expiration on those dates.",
+            f"{_PARITY_MAX_DTE} days to expiration, not far above the price, on "
+            "those dates.",
             UserWarning,
             stacklevel=2,
         )

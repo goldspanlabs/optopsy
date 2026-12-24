@@ -655,6 +655,45 @@ def test_stock_data_as_traded_long_dated_chain():
     assert results["strike_leg2"].tolist() == [300.0]
 
 
+def test_stock_data_as_traded_high_strike_chain():
+    """At a strike of 20 times the spot, 150 days of interest look like a split."""
+    expiration = datetime.datetime(2018, 5, 31)
+    dates = [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)]
+    quotes = [
+        ("call", dates[0], 0.3, 0.01),
+        ("put", dates[0], 1859.62, -0.99),
+        ("call", dates[1], 0.3, 0.01),
+        ("put", dates[1], 1863.69, -0.99),
+    ]
+    data = pd.DataFrame(
+        [
+            ("SPX", kind, expiration, date, 2000.0, mid - 0.05, mid + 0.05, delta)
+            for kind, date, mid, delta in quotes
+        ],
+        columns=[
+            "underlying_symbol",
+            "option_type",
+            "expiration",
+            "quote_date",
+            "strike",
+            "bid",
+            "ask",
+            "delta",
+        ],
+    )
+    stock = pd.DataFrame({"date": dates, "close": [100.0, 104.0]})
+    with pytest.warns(UserWarning, match="closes on 2 of 2 dates could not be"):
+        results = covered_call(
+            data,
+            stock_data=stock,
+            raw=True,
+            max_entry_dte=150,
+            exit_dte=120,
+            leg2_delta={"target": 0.01, "min": 0.001, "max": 0.05},
+        )
+    assert results["strike_leg2"].tolist() == [2000.0]
+
+
 def test_protective_put_with_yfinance_format(multi_strike_data):
     """Protective put accepts yfinance-style DataFrame."""
     yf_stock = pd.DataFrame(
