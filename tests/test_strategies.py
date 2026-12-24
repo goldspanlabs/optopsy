@@ -600,24 +600,36 @@ def test_stock_data_unchecked_dates_warn(multi_strike_data, stock_data_multi_str
     assert len(results) == 1
 
 
+def test_stock_data_zero_quotes_at_expiration(multi_strike_data):
+    """Out-of-the-money options quoted at zero still give the underlying price."""
+    data = multi_strike_data[multi_strike_data["strike"] != 215.0].copy()
+    otm = (data["quote_date"] == data["expiration"]) & (data["bid"] == 0)
+    assert otm.sum() == 4
+    data.loc[otm, "ask"] = 0.0
+    stock = pd.DataFrame(
+        {
+            "date": [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            "close": [212.5 / 4, 215.0 / 4],
+        }
+    )
+    with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+        covered_call(data, stock_data=stock)
+
+
 def test_stock_data_as_traded_long_dated_chain():
-    """One year out at 80% volatility the 0.50 delta strike is far above spot."""
-    expiration = datetime.datetime(2019, 1, 1)
+    """Three years of interest move strike + call - put 42% above the spot of 100."""
+    expiration = datetime.datetime(2020, 12, 31)
     dates = [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)]
     quotes = [
-        ("call", dates[0], 100.0, 32.82, 0.68),
-        ("call", dates[0], 145.0, 20.78, 0.50),
-        ("put", dates[0], 100.0, 27.94, -0.32),
-        ("put", dates[0], 145.0, 58.71, -0.50),
-        ("call", dates[1], 100.0, 34.19, 0.69),
-        ("call", dates[1], 145.0, 21.29, 0.50),
-        ("put", dates[1], 100.0, 25.70, -0.31),
-        ("put", dates[1], 145.0, 55.79, -0.50),
+        ("call", dates[0], 28.59, 0.5),
+        ("put", dates[0], 186.8, -0.5),
+        ("call", dates[1], 29.74, 0.51),
+        ("put", dates[1], 185.01, -0.49),
     ]
     data = pd.DataFrame(
         [
-            ("SPX", kind, expiration, date, strike, mid - 0.05, mid + 0.05, delta)
-            for kind, date, strike, mid, delta in quotes
+            ("SPX", kind, expiration, date, 300.0, mid - 0.05, mid + 0.05, delta)
+            for kind, date, mid, delta in quotes
         ],
         columns=[
             "underlying_symbol",
@@ -631,15 +643,16 @@ def test_stock_data_as_traded_long_dated_chain():
         ],
     )
     stock = pd.DataFrame({"date": dates, "close": [100.0, 104.0]})
-    results = covered_call(
-        data,
-        stock_data=stock,
-        raw=True,
-        max_entry_dte=365,
-        exit_dte=335,
-        leg2_delta={"target": 0.5, "min": 0.4, "max": 0.6},
-    )
-    assert results["strike_leg2"].tolist() == [145.0]
+    with pytest.warns(UserWarning, match="closes on 2 of 2 dates could not be"):
+        results = covered_call(
+            data,
+            stock_data=stock,
+            raw=True,
+            max_entry_dte=1095,
+            exit_dte=1065,
+            leg2_delta={"target": 0.5, "min": 0.1, "max": 0.9},
+        )
+    assert results["strike_leg2"].tolist() == [300.0]
 
 
 def test_protective_put_with_yfinance_format(multi_strike_data):

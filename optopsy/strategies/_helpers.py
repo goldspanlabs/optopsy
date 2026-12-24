@@ -356,23 +356,38 @@ def _normalize_stock_data(
     )
 
 
+# Put-call parity without rates and dividends is off by a few percent at most
+# within half a year.
+_PARITY_MAX_DTE = 180
+
+
 def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Series:
     """Return the underlying price per symbol and date, read from the option chain.
 
     Uses ``underlying_price`` where the chain has it.  Other dates take
     ``strike + call - put`` (put-call parity) in the nearest expiration, as the
-    median over the strikes that have both a call and a put quote.  Dates with
-    neither are left out.
+    median over the strikes that have both a call and a put quote.  A zero quote
+    counts on the expiration date, where out-of-the-money options are worthless.
+    Dates with neither, or with expirations beyond ``_PARITY_MAX_DTE`` only, are
+    left out.
     """
     keys = ["underlying_symbol", "quote_date"]
     chain = options_data.merge(dates[keys].drop_duplicates(), on=keys)
 
     pair_keys = [*keys, "expiration", "strike"]
     chain["_mid"] = (chain["bid"] + chain["ask"]) / 2
-    quoted = chain[chain["_mid"] > 0]
-    pairs = _calls(quoted)[[*pair_keys, "_mid"]].merge(
-        _puts(quoted)[[*pair_keys, "_mid"]], on=pair_keys, suffixes=("_call", "_put")
+    near = chain[
+        chain["expiration"] - chain["quote_date"] <= pd.Timedelta(days=_PARITY_MAX_DTE)
+    ]
+    pairs = _calls(near)[[*pair_keys, "_mid"]].merge(
+        _puts(near)[[*pair_keys, "_mid"]], on=pair_keys, suffixes=("_call", "_put")
     )
+    mids = pairs[["_mid_call", "_mid_put"]]
+    at_expiration = pairs["expiration"] == pairs["quote_date"]
+    pairs = pairs[
+        (mids.min(axis=1, skipna=False) > 0)
+        | (at_expiration & (mids.max(axis=1, skipna=False) > 0))
+    ]
     nearest = pairs.groupby(keys, observed=True)["expiration"].transform("min")
     pairs = pairs[pairs["expiration"] == nearest]
     pairs = pairs.assign(_spot=pairs["strike"] + pairs["_mid_call"] - pairs["_mid_put"])
@@ -425,7 +440,8 @@ def _check_price_basis(result: pd.DataFrame, options_data: pd.DataFrame) -> None
         warnings.warn(
             f"stock_data closes on {unchecked} of {len(closes)} dates could not be "
             "compared with the option chain: it has no underlying_price and no "
-            "strike with both a call and a put quote on those dates.",
+            "strike with both a call and a put quote within "
+            f"{_PARITY_MAX_DTE} days to expiration on those dates.",
             UserWarning,
             stacklevel=2,
         )
