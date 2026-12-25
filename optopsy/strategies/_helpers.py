@@ -406,12 +406,18 @@ def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Se
     return spot.rename("_spot")
 
 
-def _check_price_basis(result: pd.DataFrame, options_data: pd.DataFrame) -> None:
+def _check_price_basis(
+    result: pd.DataFrame, options_data: pd.DataFrame, tolerance: float
+) -> None:
     """Raise when matched stock closes are not on the price basis of the chain.
 
     Yahoo adjusts past closes for every later split, while strikes and premiums
     stay as traded.  Every entry and exit date is compared on its own, because a
     backtest that spans a split has wrong closes only before it.
+
+    A close passes when ``close / underlying`` is between ``1 - tolerance`` and
+    ``1 / (1 - tolerance)``, so a split and the matching reverse split are
+    treated alike.
     """
     keys = ["underlying_symbol", "quote_date"]
     closes = pd.concat(
@@ -427,15 +433,16 @@ def _check_price_basis(result: pd.DataFrame, options_data: pd.DataFrame) -> None
     ).sort_values(keys)
 
     ratio = closes["close"] / closes["_spot"]
-    wrong = closes[(ratio < 0.75) | (ratio > 1.33)]
+    wrong = closes[(ratio < 1 - tolerance) | (ratio > 1 / (1 - tolerance))]
     if not wrong.empty:
         first = wrong.iloc[0]
         raise ValueError(
             f"stock_data doesn't match the option chain on {len(wrong)} of "
             f"{len(closes)} dates, first {first['underlying_symbol']} on "
             f"{first['quote_date']:%Y-%m-%d}: close {first['close']:.2f}, "
-            f"underlying {first['_spot']:.2f}. Split-adjusted closes (yfinance) "
-            "can't be combined with as-traded strikes, pass closes as they traded."
+            f"underlying {first['_spot']:.2f} (stock_price_tolerance={tolerance}). "
+            "Split-adjusted closes (yfinance) can't be combined with as-traded "
+            "strikes, pass closes as they traded."
         )
 
     unchecked = int(closes["_spot"].isna().sum())
@@ -455,13 +462,15 @@ def _match_stock_prices(
     result: pd.DataFrame,
     stock_data: pd.DataFrame,
     options_data: pd.DataFrame,
+    tolerance: float,
 ) -> pd.DataFrame:
     """Merge stock close prices by entry and exit date onto a result DataFrame.
 
     Normalizes *stock_data* via ``_normalize_stock_data()`` and inner-joins
     on ``(underlying_symbol, quote_date_entry)`` and
     ``(underlying_symbol, quote_date_exit)``, adding ``_stock_entry`` and
-    ``_stock_exit`` columns.
+    ``_stock_exit`` columns.  The closes are then compared with the chain, see
+    ``_check_price_basis()``.
     """
     stock_prices = _normalize_stock_data(stock_data, options_data)
 
@@ -478,7 +487,7 @@ def _match_stock_prices(
     result = result.merge(
         exit_map, on=["underlying_symbol", "quote_date_exit"], how="inner"
     )
-    _check_price_basis(result, options_data)
+    _check_price_basis(result, options_data, tolerance)
     return result
 
 
@@ -620,7 +629,9 @@ def _covered_with_stock(
         return _empty_result()
 
     # --- match stock prices ---
-    result = _match_stock_prices(evaluated, stock_data, data)
+    result = _match_stock_prices(
+        evaluated, stock_data, data, params["stock_price_tolerance"]
+    )
 
     if result.empty:
         return _empty_result()
@@ -822,7 +833,9 @@ def _collar_with_stock(
         return _empty_result()
 
     # --- match stock prices ---
-    result = _match_stock_prices(result, stock_data, data)
+    result = _match_stock_prices(
+        result, stock_data, data, params["stock_price_tolerance"]
+    )
 
     if result.empty:
         return _empty_result()

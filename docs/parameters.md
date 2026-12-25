@@ -404,6 +404,30 @@ results = op.iron_condor(
 
 ---
 
+## Stock Data Parameters
+
+#### `stock_price_tolerance` (Covered Strategies with `stock_data`)
+**Type:** `float` | **Default:** `0.25`
+
+How far a `stock_data` close may be from the underlying price in the option chain before a `ValueError` is raised. A close passes when `close / underlying` is between `1 - tolerance` and `1 / (1 - tolerance)`, so 0.75 to 1.33 by default.
+
+```python
+results = op.covered_call(
+    data,
+    stock_data=stock,
+    stock_price_tolerance=0.05,  # chain has a reliable underlying_price
+)
+```
+
+**Guidelines:**
+- `0.02-0.05` - Closes as traded, and a chain with `underlying_price` on every date
+- `0.25` - Finds 3:2 and larger splits (default)
+- Above `0.25` - Dividend-adjusted closes over a long history. From `0.5` on, 2:1 splits pass too
+
+See [Covered Strategies](strategies/covered.md#stock-data) for what the comparison can and can't find.
+
+---
+
 ## Calendar & Diagonal Parameters
 
 Calendar and diagonal spreads use different timing parameters:
@@ -505,6 +529,7 @@ default_params = {
     "fill_ratio": 0.5,
     "reference_volume": 1000,
     "per_leg_slippage": 0.073,
+    "stock_price_tolerance": 0.25,
     "stop_loss": None,
     "take_profit": None,
     "max_hold_days": None,

@@ -89,6 +89,9 @@ class StrategyParamsDict(TypedDict, total=False):
     reference_volume: int
     per_leg_slippage: float
 
+    # Allowed difference between stock_data closes and the option chain
+    stock_price_tolerance: float
+
     # Side
     side: Literal["long", "short"]
 
@@ -159,6 +162,10 @@ class StrategyParams(BaseModel):
     reference_volume: int = Field(1000, gt=0, strict=True)
     per_leg_slippage: Union[int, float] = Field(0.073, ge=0, le=1, allow_inf_nan=False)
 
+    # Allowed difference between stock_data closes and the option chain
+    # (only used by covered strategies and collars with stock_data)
+    stock_price_tolerance: float = Field(0.25, gt=0, lt=1, allow_inf_nan=False)
+
     # Side (optional — not consumed by core pipeline, reserved for future use)
     side: Optional[Literal["long", "short"]] = None
 
@@ -189,7 +196,9 @@ class StrategyParams(BaseModel):
             return Commission(**v)
         raise ValueError("commission must be a float, dict, or Commission instance")
 
-    @field_validator("min_bid_ask", "delta_interval", mode="before")
+    @field_validator(
+        "min_bid_ask", "delta_interval", "stock_price_tolerance", mode="before"
+    )
     @classmethod
     def validate_strict_float(cls, v, info):
         if v is not None and not isinstance(v, float):

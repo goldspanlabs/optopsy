@@ -694,6 +694,51 @@ def test_stock_data_as_traded_high_strike_chain():
     assert results["strike_leg2"].tolist() == [2000.0]
 
 
+@pytest.mark.parametrize("strategy", [covered_call, protective_put, collar])
+@pytest.mark.parametrize(
+    ("factor", "options", "passes"),
+    [
+        (4 / 5, {}, True),
+        (2 / 3, {}, False),
+        (3 / 2, {}, False),
+        (0.95, {"stock_price_tolerance": 0.02}, False),
+        (0.99, {"stock_price_tolerance": 0.02}, True),
+        (2 / 3, {"stock_price_tolerance": 0.4}, True),
+        (3 / 2, {"stock_price_tolerance": 0.4}, True),
+    ],
+)
+def test_stock_price_tolerance(multi_strike_data, strategy, factor, options, passes):
+    """stock_price_tolerance sets how far a close may be from the underlying."""
+    data = multi_strike_data.copy()
+    data["underlying_price"] = 212.5
+    data.loc[data["quote_date"] == data["expiration"], "underlying_price"] = 215.0
+    stock = pd.DataFrame(
+        {
+            "date": [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            "close": [212.5 * factor, 215.0 * factor],
+        }
+    )
+    if passes:
+        results = strategy(data, stock_data=stock, raw=True, **options)
+        assert len(results) == 1
+    else:
+        with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+            strategy(data, stock_data=stock, **options)
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0, -0.1, float("nan"), 1, "0.1", None])
+def test_stock_price_tolerance_validation(
+    multi_strike_data, stock_data_multi_strike, value
+):
+    """stock_price_tolerance must be a float between 0 and 1."""
+    with pytest.raises(ValueError, match="stock_price_tolerance"):
+        covered_call(
+            multi_strike_data,
+            stock_data=stock_data_multi_strike,
+            stock_price_tolerance=value,
+        )
+
+
 def test_protective_put_with_yfinance_format(multi_strike_data):
     """Protective put accepts yfinance-style DataFrame."""
     yf_stock = pd.DataFrame(
