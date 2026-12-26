@@ -11,6 +11,7 @@ pass raw user ``kwargs`` through to ``_process_strategy()`` /
 """
 
 import inspect
+import warnings
 from dataclasses import replace
 from enum import Enum
 from typing import List, Optional, Tuple, Unpack
@@ -34,7 +35,7 @@ from ..definitions import (
     TRIPLE_OUTPUT,
     describe_cols,
 )
-from ..evaluation import _evaluate_all_options, _puts
+from ..evaluation import _calls, _evaluate_all_options, _puts
 from ..output import _format_output
 from ..pricing import (
     _calculate_commission,
@@ -355,17 +356,121 @@ def _normalize_stock_data(
     )
 
 
+# Put-call parity without rates and dividends is off by a few percent at most
+# within half a year.
+_PARITY_MAX_DTE = 180
+# That error grows with the strike, so strikes far above the price are not used.
+_PARITY_MAX_STRIKE_RATIO = 4
+
+
+def _chain_spot_prices(options_data: pd.DataFrame, dates: pd.DataFrame) -> pd.Series:
+    """Return the underlying price per symbol and date, read from the option chain.
+
+    Uses ``underlying_price`` where the chain has it.  Other dates take
+    ``strike + call - put`` (put-call parity) in the nearest expiration, as the
+    median over the strikes that have both a call and a put quote.  A zero quote
+    counts on the expiration date, where out-of-the-money options are worthless.
+    Dates with neither, or with only expirations beyond ``_PARITY_MAX_DTE`` or
+    strikes above ``_PARITY_MAX_STRIKE_RATIO`` times the result, are left out.
+    """
+    keys = ["underlying_symbol", "quote_date"]
+    chain = options_data.merge(dates[keys].drop_duplicates(), on=keys)
+
+    pair_keys = [*keys, "expiration", "strike"]
+    chain["_mid"] = (chain["bid"] + chain["ask"]) / 2
+    near = chain[
+        chain["expiration"] - chain["quote_date"] <= pd.Timedelta(days=_PARITY_MAX_DTE)
+    ]
+    pairs = _calls(near)[[*pair_keys, "_mid"]].merge(
+        _puts(near)[[*pair_keys, "_mid"]], on=pair_keys, suffixes=("_call", "_put")
+    )
+    mids = pairs[["_mid_call", "_mid_put"]]
+    at_expiration = pairs["expiration"] == pairs["quote_date"]
+    pairs = pairs[
+        (mids.min(axis=1, skipna=False) > 0)
+        | (at_expiration & (mids.max(axis=1, skipna=False) > 0))
+    ]
+    pairs = pairs.assign(_spot=pairs["strike"] + pairs["_mid_call"] - pairs["_mid_put"])
+    pairs = pairs[pairs["strike"] <= _PARITY_MAX_STRIKE_RATIO * pairs["_spot"]]
+    nearest = pairs.groupby(keys, observed=True)["expiration"].transform("min")
+    pairs = pairs[pairs["expiration"] == nearest]
+    spot = pairs.groupby(keys, observed=True)["_spot"].median()
+
+    if "underlying_price" in chain.columns:
+        given = chain[chain["underlying_price"] > 0]
+        spot = (
+            given.groupby(keys, observed=True)["underlying_price"]
+            .median()
+            .combine_first(spot)
+        )
+    return spot.rename("_spot")
+
+
+def _check_price_basis(
+    result: pd.DataFrame, options_data: pd.DataFrame, tolerance: float
+) -> None:
+    """Raise when matched stock closes are not on the price basis of the chain.
+
+    Yahoo adjusts past closes for every later split, while strikes and premiums
+    stay as traded.  Every entry and exit date is compared on its own, because a
+    backtest that spans a split has wrong closes only before it.
+
+    A close passes when ``close / underlying`` is between ``1 - tolerance`` and
+    ``1 / (1 - tolerance)``, so a split and the matching reverse split are
+    treated alike.
+    """
+    keys = ["underlying_symbol", "quote_date"]
+    closes = pd.concat(
+        [
+            result[["underlying_symbol", f"quote_date_{side}", f"_stock_{side}"]]
+            .drop_duplicates()
+            .set_axis([*keys, "close"], axis=1)
+            for side in ("entry", "exit")
+        ]
+    ).drop_duplicates(keys)
+    closes = closes.merge(
+        _chain_spot_prices(options_data, closes).reset_index(), on=keys, how="left"
+    ).sort_values(keys)
+
+    ratio = closes["close"] / closes["_spot"]
+    wrong = closes[(ratio < 1 - tolerance) | (ratio > 1 / (1 - tolerance))]
+    if not wrong.empty:
+        first = wrong.iloc[0]
+        raise ValueError(
+            f"stock_data doesn't match the option chain on {len(wrong)} of "
+            f"{len(closes)} dates, first {first['underlying_symbol']} on "
+            f"{first['quote_date']:%Y-%m-%d}: close {first['close']:.2f}, "
+            f"underlying {first['_spot']:.2f} (stock_price_tolerance={tolerance}). "
+            "Split-adjusted closes (yfinance) can't be combined with as-traded "
+            "strikes, pass closes as they traded."
+        )
+
+    unchecked = int(closes["_spot"].isna().sum())
+    if unchecked:
+        warnings.warn(
+            f"stock_data closes on {unchecked} of {len(closes)} dates could not be "
+            "compared with the option chain: it has no underlying_price and no "
+            "strike with both a call and a put quote within "
+            f"{_PARITY_MAX_DTE} days to expiration, not far above the price, on "
+            "those dates.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+
 def _match_stock_prices(
     result: pd.DataFrame,
     stock_data: pd.DataFrame,
     options_data: pd.DataFrame,
+    tolerance: float,
 ) -> pd.DataFrame:
     """Merge stock close prices by entry and exit date onto a result DataFrame.
 
     Normalizes *stock_data* via ``_normalize_stock_data()`` and inner-joins
     on ``(underlying_symbol, quote_date_entry)`` and
     ``(underlying_symbol, quote_date_exit)``, adding ``_stock_entry`` and
-    ``_stock_exit`` columns.
+    ``_stock_exit`` columns.  The closes are then compared with the chain, see
+    ``_check_price_basis()``.
     """
     stock_prices = _normalize_stock_data(stock_data, options_data)
 
@@ -382,6 +487,7 @@ def _match_stock_prices(
     result = result.merge(
         exit_map, on=["underlying_symbol", "quote_date_exit"], how="inner"
     )
+    _check_price_basis(result, options_data, tolerance)
     return result
 
 
@@ -523,7 +629,9 @@ def _covered_with_stock(
         return _empty_result()
 
     # --- match stock prices ---
-    result = _match_stock_prices(evaluated, stock_data, data)
+    result = _match_stock_prices(
+        evaluated, stock_data, data, params["stock_price_tolerance"]
+    )
 
     if result.empty:
         return _empty_result()
@@ -725,7 +833,9 @@ def _collar_with_stock(
         return _empty_result()
 
     # --- match stock prices ---
-    result = _match_stock_prices(result, stock_data, data)
+    result = _match_stock_prices(
+        result, stock_data, data, params["stock_price_tolerance"]
+    )
 
     if result.empty:
         return _empty_result()

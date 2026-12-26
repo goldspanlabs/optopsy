@@ -531,6 +531,214 @@ def test_covered_call_with_yfinance_format(multi_strike_data):
     assert results.iloc[0]["strike_leg1"] == 212.5
 
 
+@pytest.mark.parametrize("strategy", [covered_call, protective_put, collar])
+@pytest.mark.parametrize("with_underlying_price", [True, False])
+def test_stock_data_split_adjusted_raises(
+    multi_strike_data, strategy, with_underlying_price
+):
+    """Closes adjusted for a later 4:1 split don't match as-traded strikes."""
+    data = multi_strike_data
+    if with_underlying_price:
+        data = data.assign(underlying_price=212.5)
+    else:
+        data = data.drop(columns="underlying_price", errors="ignore")
+    yf_stock = pd.DataFrame(
+        {"Close": [212.5 / 4, 215.0 / 4]},
+        index=pd.DatetimeIndex(
+            [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            name="Date",
+        ),
+    )
+    with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+        strategy(data, stock_data=yf_stock)
+
+
+def test_stock_data_adjusted_before_split_only_raises(multi_strike_data):
+    """Correct closes after a split don't hide the adjusted ones before it."""
+    prices = ["strike", "bid", "ask"]
+    chains, closes = [multi_strike_data], {}
+    for days in (60, 120, 180):
+        after = multi_strike_data.copy()
+        after[["quote_date", "expiration"]] += pd.Timedelta(days=days)
+        after[prices] /= 4
+        chains.append(after)
+    for days in (0, 60, 120, 180):
+        shift = pd.Timedelta(days=days)
+        closes[datetime.datetime(2018, 1, 1) + shift] = 212.5 / 4
+        closes[datetime.datetime(2018, 1, 31) + shift] = 215.0 / 4
+    stock = pd.DataFrame({"date": list(closes), "close": list(closes.values())})
+    with pytest.raises(ValueError, match="2 of 8 dates, first SPX on 2018-01-01"):
+        covered_call(pd.concat(chains, ignore_index=True), stock_data=stock)
+
+
+@pytest.mark.parametrize("missing", ["first_rows", "all_rows"])
+def test_stock_data_split_adjusted_raises_with_nan_underlying(
+    multi_strike_data, missing
+):
+    """Missing underlying_price values don't turn the comparison off."""
+    data = multi_strike_data.assign(underlying_price=212.5)
+    if missing == "all_rows":
+        data["underlying_price"] = float("nan")
+    else:
+        first_rows = data.groupby("quote_date").head(1).index
+        data.loc[first_rows, "underlying_price"] = float("nan")
+    stock = pd.DataFrame(
+        {
+            "date": [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            "close": [212.5 / 4, 215.0 / 4],
+        }
+    )
+    with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+        covered_call(data, stock_data=stock)
+
+
+def test_stock_data_unchecked_dates_warn(multi_strike_data, stock_data_multi_strike):
+    """A chain with calls only and no underlying_price can't confirm the closes."""
+    calls = multi_strike_data[multi_strike_data["option_type"].str.startswith("c")]
+    with pytest.warns(UserWarning, match="closes on 2 of 2 dates could not be"):
+        results = covered_call(calls, stock_data=stock_data_multi_strike, raw=True)
+    assert len(results) == 1
+
+
+def test_stock_data_zero_quotes_at_expiration(multi_strike_data):
+    """Out-of-the-money options quoted at zero still give the underlying price."""
+    data = multi_strike_data[multi_strike_data["strike"] != 215.0].copy()
+    otm = (data["quote_date"] == data["expiration"]) & (data["bid"] == 0)
+    assert otm.sum() == 4
+    data.loc[otm, "ask"] = 0.0
+    stock = pd.DataFrame(
+        {
+            "date": [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            "close": [212.5 / 4, 215.0 / 4],
+        }
+    )
+    with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+        covered_call(data, stock_data=stock)
+
+
+def test_stock_data_as_traded_long_dated_chain():
+    """Three years of interest move strike + call - put 42% above the spot of 100."""
+    expiration = datetime.datetime(2020, 12, 31)
+    dates = [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)]
+    quotes = [
+        ("call", dates[0], 28.59, 0.5),
+        ("put", dates[0], 186.8, -0.5),
+        ("call", dates[1], 29.74, 0.51),
+        ("put", dates[1], 185.01, -0.49),
+    ]
+    data = pd.DataFrame(
+        [
+            ("SPX", kind, expiration, date, 300.0, mid - 0.05, mid + 0.05, delta)
+            for kind, date, mid, delta in quotes
+        ],
+        columns=[
+            "underlying_symbol",
+            "option_type",
+            "expiration",
+            "quote_date",
+            "strike",
+            "bid",
+            "ask",
+            "delta",
+        ],
+    )
+    stock = pd.DataFrame({"date": dates, "close": [100.0, 104.0]})
+    with pytest.warns(UserWarning, match="closes on 2 of 2 dates could not be"):
+        results = covered_call(
+            data,
+            stock_data=stock,
+            raw=True,
+            max_entry_dte=1095,
+            exit_dte=1065,
+            leg2_delta={"target": 0.5, "min": 0.1, "max": 0.9},
+        )
+    assert results["strike_leg2"].tolist() == [300.0]
+
+
+def test_stock_data_as_traded_high_strike_chain():
+    """At a strike of 20 times the spot, 150 days of interest look like a split."""
+    expiration = datetime.datetime(2018, 5, 31)
+    dates = [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)]
+    quotes = [
+        ("call", dates[0], 0.3, 0.01),
+        ("put", dates[0], 1859.62, -0.99),
+        ("call", dates[1], 0.3, 0.01),
+        ("put", dates[1], 1863.69, -0.99),
+    ]
+    data = pd.DataFrame(
+        [
+            ("SPX", kind, expiration, date, 2000.0, mid - 0.05, mid + 0.05, delta)
+            for kind, date, mid, delta in quotes
+        ],
+        columns=[
+            "underlying_symbol",
+            "option_type",
+            "expiration",
+            "quote_date",
+            "strike",
+            "bid",
+            "ask",
+            "delta",
+        ],
+    )
+    stock = pd.DataFrame({"date": dates, "close": [100.0, 104.0]})
+    with pytest.warns(UserWarning, match="closes on 2 of 2 dates could not be"):
+        results = covered_call(
+            data,
+            stock_data=stock,
+            raw=True,
+            max_entry_dte=150,
+            exit_dte=120,
+            leg2_delta={"target": 0.01, "min": 0.001, "max": 0.05},
+        )
+    assert results["strike_leg2"].tolist() == [2000.0]
+
+
+@pytest.mark.parametrize("strategy", [covered_call, protective_put, collar])
+@pytest.mark.parametrize(
+    ("factor", "options", "passes"),
+    [
+        (4 / 5, {}, True),
+        (2 / 3, {}, False),
+        (3 / 2, {}, False),
+        (0.95, {"stock_price_tolerance": 0.02}, False),
+        (0.99, {"stock_price_tolerance": 0.02}, True),
+        (2 / 3, {"stock_price_tolerance": 0.4}, True),
+        (3 / 2, {"stock_price_tolerance": 0.4}, True),
+    ],
+)
+def test_stock_price_tolerance(multi_strike_data, strategy, factor, options, passes):
+    """stock_price_tolerance sets how far a close may be from the underlying."""
+    data = multi_strike_data.copy()
+    data["underlying_price"] = 212.5
+    data.loc[data["quote_date"] == data["expiration"], "underlying_price"] = 215.0
+    stock = pd.DataFrame(
+        {
+            "date": [datetime.datetime(2018, 1, 1), datetime.datetime(2018, 1, 31)],
+            "close": [212.5 * factor, 215.0 * factor],
+        }
+    )
+    if passes:
+        results = strategy(data, stock_data=stock, raw=True, **options)
+        assert len(results) == 1
+    else:
+        with pytest.raises(ValueError, match="option chain on 2 of 2 dates"):
+            strategy(data, stock_data=stock, **options)
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0, -0.1, float("nan"), 1, "0.1", None])
+def test_stock_price_tolerance_validation(
+    multi_strike_data, stock_data_multi_strike, value
+):
+    """stock_price_tolerance must be a float between 0 and 1."""
+    with pytest.raises(ValueError, match="stock_price_tolerance"):
+        covered_call(
+            multi_strike_data,
+            stock_data=stock_data_multi_strike,
+            stock_price_tolerance=value,
+        )
+
+
 def test_protective_put_with_yfinance_format(multi_strike_data):
     """Protective put accepts yfinance-style DataFrame."""
     yf_stock = pd.DataFrame(

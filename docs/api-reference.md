@@ -203,6 +203,10 @@ Each `TargetRange` has `target`, `min`, and `max` fields. Can be passed as a dic
 - **fill_ratio** (float, default=0.5): Fill ratio for liquidity mode (0.0-1.0)
 - **reference_volume** (int, default=1000): Volume threshold for liquid options
 
+### Stock Data Parameters
+
+- **stock_price_tolerance** (float, default=0.25): Allowed difference between `stock_data` closes and the underlying price in the option chain (covered strategies and collars only)
+
 ### Output Parameters
 
 - **raw** (bool, default=False): Return raw trade data instead of aggregated stats

@@ -12,7 +12,7 @@ We recommend [yfinance](https://github.com/ranaroussi/yfinance) for downloading 
 pip install yfinance
 ```
 
-The `stock_data` parameter accepts yfinance output directly — no manual transformation needed:
+The `stock_data` parameter accepts yfinance output directly for symbols that haven't split since the backtest dates:
 
 ```python
 import yfinance as yf
@@ -25,6 +25,23 @@ results = op.covered_call(data, stock_data=stock)
 ```
 
 Any DataFrame with a `close`/`Close` column and dates (as index or column) will work. The `underlying_symbol` is inferred from the options data for single-symbol datasets.
+
+!!! warning "Splits after the backtest period"
+    Yahoo adjusts past closes for every later split, also with `auto_adjust=False`, while strikes and premiums in an option chain stay as traded. If the stock has split since your backtest dates, the two don't match and a `ValueError` is raised. Pass closes as they traded instead, for example from the chain's `underlying_price` column:
+
+    ```python
+    stock = data[["underlying_symbol", "quote_date", "underlying_price"]].rename(
+        columns={"underlying_price": "close"}
+    )
+    ```
+
+    Closes are compared on every entry and exit date. Dates without an `underlying_price` use put-call parity, which needs a call and a put quote at the same strike, within 180 days to expiration and not more than 4 times above the price. If a date has neither, a warning says its close wasn't compared.
+
+    By default a close may be up to 25% below the underlying price, or 33% above it. Change this with [`stock_price_tolerance`](../parameters.md#stock_price_tolerance-covered-strategies-with-stock_data). What to expect from it:
+
+    - Splits of 3:2 and larger are found. Smaller ones such as 5:4, and small stock dividends, are within the default.
+    - Dividend-adjusted closes pass until the adjustment reaches 25%, about 9 years at a 3% yield. They still differ from the traded price, and returns are computed from them as given.
+    - Put-call parity ignores interest and dividends. At 5% interest it can be off by 2.5% at the money and by up to 10% at the highest strikes used. Go below 0.1 only when the chain has `underlying_price`.
 
 !!! note "Synthetic Fallback"
     When `stock_data` is omitted, covered strategies use deep ITM calls as synthetic stock positions. This is useful when you only have options data available.
