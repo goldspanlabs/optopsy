@@ -118,31 +118,31 @@ def test_fresh_cache_skips_fetch(tmp_path):
 
 
 def test_stale_cache_fetches_incremental(tmp_path):
-    """When cache is stale, only the overlap and the gap up to today are fetched."""
+    """When cache is stale, only the gap from cache max to today is fetched."""
     cache = ParquetCache(str(tmp_path))
     cache_end = date.today() - timedelta(days=10)
     cached_df = _make_cached_df("SPY", date(2020, 1, 1), cache_end)
     cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
-    # The last cached rows are fetched again to detect readjusted prices, and
-    # _yf_fetch_and_cache snaps end_dt backward to a weekday.
-    from optopsy.data._yf_helpers import _YF_OVERLAP_ROWS, _snap_to_weekday
+    # The last cached row is fetched again, and _yf_fetch_and_cache snaps
+    # end_dt backward to a weekday.
+    from optopsy.data._yf_helpers import _snap_to_weekday
 
-    expected_start = str(cached_df["date"].iloc[-_YF_OVERLAP_ROWS].date())
+    expected_start = str(cached_df["date"].iloc[-1].date())
     snapped_end = _snap_to_weekday(date.today())
     expected_end = str(snapped_end + timedelta(days=1))
 
-    with patch("yfinance.download") as mock_dl:
-        mock_dl.return_value = _make_yf_download_result(
-            cache_end + timedelta(days=1), date.today()
-        )
+    def download(symbol, start, end, **kwargs):
+        last = date.fromisoformat(end) - timedelta(days=1)
+        return _make_yf_download_result(date.fromisoformat(start), last)
+
+    with patch("yfinance.download", side_effect=download) as mock_dl:
         result = _call_handler({"symbol": "SPY"}, cache)
 
-    mock_dl.assert_called_once()
-    _, kwargs = mock_dl.call_args
-    assert kwargs["start"] == expected_start
-    assert kwargs["end"] == expected_end
-    assert "period" not in kwargs
+    mock_dl.assert_any_call(
+        "SPY", start=expected_start, end=expected_end, progress=False
+    )
+    assert all("period" not in call.kwargs for call in mock_dl.call_args_list)
     assert "Fetched" in result.llm_summary
 
 

@@ -19,16 +19,25 @@ _yf_cache = get_store()
 _YF_CACHE_CATEGORY = "yf_stocks"
 _YF_DEDUP_COLS = ["date"]
 
-# Cached rows fetched again on a warm cache to detect readjusted prices.
-_YF_OVERLAP_ROWS = 6
+# Oldest cached rows compared with Yahoo before anything is appended.
+_YF_CHECK_ROWS = 5
+
+# Relative difference above which a close counts as readjusted.  The same close
+# varies by up to 7e-7 between two downloads; NVDA's $0.01 dividend of March 2026
+# moved the older closes by 5e-5.
+_YF_PRICE_TOLERANCE = 1e-5
 
 
-def _price_basis_changed(cached: pd.DataFrame, fresh: pd.DataFrame) -> bool:
-    """Return True when closes already in the cache were readjusted by Yahoo."""
-    # The newest cached bar may have been stored intraday, so it is not compared.
-    both = cached.iloc[:-1].merge(fresh, on="date", suffixes=("_old", "_new"))
-    ratio = both["close_new"] / both["close_old"]
-    return bool(((ratio - 1).abs() > 1e-4).any())
+def _same_price_basis(cached: pd.DataFrame, fresh: pd.DataFrame) -> bool:
+    """Return True when *fresh* confirms the closes that are in the cache."""
+    both = cached[["date", "close"]].merge(
+        fresh[["date", "close"]], on="date", suffixes=("_old", "_new")
+    )
+    both = both.dropna()
+    if both.empty:
+        return False
+    diff = (both["close_new"] - both["close_old"]).abs()
+    return bool((diff <= _YF_PRICE_TOLERANCE * both["close_old"].abs()).all())
 
 
 def _snap_to_weekday(dt: date, *, forward: bool = False) -> date:
@@ -55,14 +64,18 @@ def _yf_fetch_and_cache(
     On cold cache, fetches everything with ``period="max"``.  On warm cache,
     fetches only the tail up to *end_dt* (the only gap worth considering —
     yfinance returns all available data on first fetch, so interior gaps are
-    just non-trading days).  The tail overlaps the last cached rows: Yahoo
-    readjusts the whole history after a split or dividend, and when the
-    overlapping closes differ the full history is fetched again.
+    just non-trading days).  The tail starts at the last cached row, which may
+    have been saved during the session.
+
+    Yahoo readjusts all earlier prices after a split or dividend, so the tail
+    is appended only when the oldest cached closes are still the same.
+    Otherwise the full history is fetched again.  This also repairs caches
+    that already contain more than one price scale.
 
     Returns the updated cached DataFrame, or None when yfinance returns no
-    data on a cold cache.  Exceptions from yfinance (``OSError``,
-    ``ValueError``) are **not** caught here — callers are responsible for
-    handling them.
+    data on a cold cache or for that full refetch.  Exceptions from yfinance
+    (``OSError``, ``ValueError``) are **not** caught here — callers are
+    responsible for handling them.
     """
     import yfinance as yf
 
@@ -78,26 +91,31 @@ def _yf_fetch_and_cache(
         if _snap_to_weekday(cache_max + timedelta(days=1), forward=True) > end_dt:
             _log.info("Cache for %s is up to date, skipping yfinance", symbol)
             return cached
-        # Overlap the cached tail so a changed price basis can be detected.
-        overlap = cached.sort_values("date").tail(_YF_OVERLAP_ROWS)
-        fetch_start = pd.to_datetime(overlap["date"]).dt.date.min()
-        _log.info(
-            "Fetching %s stock data from %s to %s",
-            symbol,
-            fetch_start,
-            end_dt,
-        )
+        _log.info("Fetching %s stock data from %s to %s", symbol, cache_max, end_dt)
         raw = yf.download(
             symbol,
-            start=str(fetch_start),
+            start=str(cache_max),
             end=str(end_dt + timedelta(days=1)),
             progress=False,
         )
-        if not raw.empty and _price_basis_changed(
-            overlap, _normalise_yf_df(raw, symbol)
+        if raw.empty:
+            return cached
+
+        oldest = cached.sort_values("date").head(_YF_CHECK_ROWS)
+        oldest_dates = pd.to_datetime(oldest["date"]).dt.date
+        check = yf.download(
+            symbol,
+            start=str(oldest_dates.min()),
+            end=str(oldest_dates.max() + timedelta(days=1)),
+            progress=False,
+        )
+        if check.empty or not _same_price_basis(
+            oldest, _normalise_yf_df(check, symbol)
         ):
-            _log.info("%s was re-adjusted since last download, refetching", symbol)
+            _log.info("Cached %s prices were readjusted, refetching", symbol)
             raw = yf.download(symbol, period="max", progress=False)
+            if raw.empty:
+                return None
 
     if not raw.empty:
         new_data = _normalise_yf_df(raw, symbol)
