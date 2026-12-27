@@ -86,6 +86,77 @@ data = op.csv_data(
 
 Column parameters are **integer indices** (0-based) specifying the position of each column in your CSV.
 
+### Mapping Columns by Header Name
+
+If your CSV has a header row, you can look up each column's index by name instead of counting positions. The lookup is ordinary pandas code; `csv_data()` itself still takes integer indices.
+
+```python
+import pandas as pd
+import optopsy as op
+
+headers = pd.read_csv('options_data.csv', nrows=0).columns.tolist()
+idx = {
+    name: headers.index(name)
+    for name in ['Symbol', 'Type', 'Expiry', 'Date', 'Strike', 'Bid', 'Ask', 'Delta']
+}
+
+data = op.csv_data(
+    'options_data.csv',
+    underlying_symbol=idx['Symbol'],
+    option_type=idx['Type'],
+    expiration=idx['Expiry'],
+    quote_date=idx['Date'],
+    strike=idx['Strike'],
+    bid=idx['Bid'],
+    ask=idx['Ask'],
+    delta=idx['Delta'],
+)
+```
+
+#### Counting Missing Deltas and Quotes
+
+`csv_data()` keeps rows with missing `bid`, `ask` or `delta` values. When a strategy runs, it removes rows whose `bid` or `ask` is missing or at/below `min_bid_ask` (default `0.05`) before delta targeting. To count rows missing delta that still have a usable quote, exclude the quote failures first so the same rows are not counted twice.
+
+```python
+min_bid_ask = 0.05  # Optopsy's default
+missing_delta = data['delta'].isna()
+bad_quote = ~((data['bid'] > min_bid_ask) & (data['ask'] > min_bid_ask))
+
+print('Missing delta:', missing_delta.sum())
+print('Failing quote:', bad_quote.sum())
+print('Both:', (missing_delta & bad_quote).sum())
+print('Missing delta with usable quote:', (missing_delta & ~bad_quote).sum())
+```
+
+This is a quote-and-delta diagnostic, not a complete strategy eligibility count: DTE limits and other strategy conditions still apply. If you pass a different `min_bid_ask` value to your strategy, use that same value in this diagnostic.
+
+For a runnable check, save this ten-row CSV as `options_data.csv`. The 490 call has no delta and no bid, the 530 call and 460 put have a usable quote but no delta, and the 500 and 520 calls have a delta but fail the quote threshold:
+
+```csv
+Date,Symbol,Type,Expiry,Strike,Bid,Ask,Delta
+2024-01-02,SPY,C,2024-02-16,480,2.10,2.20,0.45
+2024-01-02,SPY,C,2024-02-16,490,,2.00,
+2024-01-02,SPY,C,2024-02-16,500,0.00,0.00,0.30
+2024-01-02,SPY,C,2024-02-16,510,1.50,1.65,0.28
+2024-01-02,SPY,C,2024-02-16,520,0.03,0.06,0.10
+2024-01-02,SPY,C,2024-02-16,530,0.40,0.50,
+2024-01-02,SPY,C,2024-02-16,540,3.00,3.20,0.62
+2024-01-02,SPY,P,2024-02-16,470,1.80,1.90,-0.32
+2024-01-02,SPY,P,2024-02-16,460,1.20,1.30,
+2024-01-03,SPY,C,2024-02-16,480,2.05,2.15,0.44
+```
+
+The script prints:
+
+```text
+Missing delta: 3
+Failing quote: 3
+Both: 1
+Missing delta with usable quote: 2
+```
+
+The reporter of issue [#328](https://github.com/goldspanlabs/optopsy/issues/328) observed this on a real SPY options chain: 1,280 rows were missing delta, and 725 of those also failed the quote check. The numbers above are from the synthetic example.
+
 ### From DataFrame
 
 If you already have a pandas DataFrame, ensure it has the required columns:
