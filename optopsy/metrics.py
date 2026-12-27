@@ -100,7 +100,8 @@ def max_drawdown(equity: _ArrayLike) -> float:
     mask = running_max > 0
     if not mask.any():
         return 0.0
-    drawdowns = np.where(mask, (equity - running_max) / running_max, 0.0)
+    drawdowns = np.zeros_like(equity)
+    np.divide(equity - running_max, running_max, out=drawdowns, where=mask)
     return float(np.min(drawdowns))
 
 

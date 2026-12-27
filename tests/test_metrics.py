@@ -118,6 +118,11 @@ class TestSortinoRatio:
 
 
 class TestMaxDrawdown:
+    def test_zero_balance_before_first_deposit(self):
+        equity = np.array([0.0, 0.0, 10000.0, 9000.0])
+        with np.errstate(divide="raise", invalid="raise"):
+            assert max_drawdown(equity) == pytest.approx(-0.1)
+
     def test_basic_drawdown(self):
         equity = np.array([100, 110, 105, 115, 100])
         result = max_drawdown(equity)
