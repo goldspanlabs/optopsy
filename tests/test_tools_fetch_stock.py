@@ -172,6 +172,26 @@ def test_yfinance_error_with_existing_cache(tmp_path):
     assert "SPY" in result.llm_summary
 
 
+def test_failed_refetch_after_readjustment(tmp_path):
+    """Cached prices that Yahoo has readjusted are not reported as fetched."""
+    cache = ParquetCache(str(tmp_path))
+    cached_df = _make_cached_df(
+        "SPY", date(2020, 1, 1), date.today() - timedelta(days=10)
+    )
+    cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+    def download(symbol, period=None, start=None, end=None, **kwargs):
+        if period:
+            raise OSError("network error")
+        last = date.fromisoformat(end) - timedelta(days=1)
+        return _make_yf_download_result(date.fromisoformat(start), last) * 0.1
+
+    with patch("yfinance.download", side_effect=download):
+        result = _call_handler({"symbol": "SPY"}, cache)
+
+    assert "No stock data found" in result.llm_summary
+
+
 def test_yfinance_error_no_cache(tmp_path):
     """When yfinance raises and no cache exists, handler reports no data."""
     cache = ParquetCache(str(tmp_path))

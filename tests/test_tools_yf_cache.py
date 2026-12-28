@@ -560,11 +560,11 @@ class TestYfFetchAndCache:
     def test_readjusted_prices_refetch_full_history(self, tmp_path, factor):
         """A split or dividend after the last download replaces the cached history."""
         cache = ParquetCache(str(tmp_path))
-        start, end = date(2025, 11, 3), date(2025, 12, 17)
+        start = date(2025, 11, 3)
         cached_df = _make_cached_df("SPY", start, date(2025, 12, 5))
         cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
-        result, _ = self._refresh_readjusted(cache, cached_df, start, end, factor)
+        result, _ = self._refresh_readjusted(cache, cached_df, factor)
 
         assert result["close"].tolist() == [102.0 * factor] * len(result)
         assert result["date"].is_unique
@@ -572,42 +572,64 @@ class TestYfFetchAndCache:
     def test_mixed_scale_cache_is_repaired(self, tmp_path):
         """A cache that already got rows appended after a split is fetched again."""
         cache = ParquetCache(str(tmp_path))
-        start, end = date(2025, 11, 3), date(2025, 12, 17)
+        start = date(2025, 11, 3)
         cached_df = _make_cached_df("SPY", start, date(2025, 12, 12))
         cached_df.loc[cached_df["date"] >= "2025-11-20", "close"] = 102.0 * 0.1
         cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
-        result, _ = self._refresh_readjusted(cache, cached_df, start, end, 0.1)
+        result, _ = self._refresh_readjusted(cache, cached_df, 0.1)
 
         assert result["close"].tolist() == [102.0 * 0.1] * len(result)
 
-    def test_empty_refetch_returns_none(self, tmp_path):
-        """Readjusted prices without a new history are not returned or extended."""
+    def test_full_refetch_replaces_cached_rows(self, tmp_path):
+        """A cached date that the new history omits does not keep its old price."""
         cache = ParquetCache(str(tmp_path))
         start, end = date(2025, 11, 3), date(2025, 12, 17)
         cached_df = _make_cached_df("SPY", start, date(2025, 12, 5))
         cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+        omitted = pd.Timestamp("2025-11-20")
+        full = _make_yf_download_result(start, end).drop(omitted)
 
-        result, mock_dl = self._refresh_readjusted(
-            cache, cached_df, start, end, 0.1, full_history=False
-        )
+        result, _ = self._refresh_readjusted(cache, cached_df, 0.1, full)
+
+        on_disk = cache.read(_YF_CACHE_CATEGORY, "SPY")
+        for df in (result, on_disk):
+            assert omitted not in df["date"].tolist()
+            assert df["close"].tolist() == [102.0 * 0.1] * len(full)
+
+    @pytest.mark.parametrize(
+        "full", [pd.DataFrame(), OSError("timed out"), ValueError("bad response")]
+    )
+    def test_failed_refetch_returns_none(self, tmp_path, full):
+        """Readjusted prices without a new history are not returned or extended."""
+        cache = ParquetCache(str(tmp_path))
+        start = date(2025, 11, 3)
+        cached_df = _make_cached_df("SPY", start, date(2025, 12, 5))
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+        result, mock_dl = self._refresh_readjusted(cache, cached_df, 0.1, full)
 
         mock_dl.assert_called_with("SPY", period="max", progress=False)
         assert result is None
         assert len(cache.read(_YF_CACHE_CATEGORY, "SPY")) == len(cached_df)
 
     @staticmethod
-    def _refresh_readjusted(cache, cached_df, start, end, factor, full_history=True):
-        """Refresh *cached_df* while Yahoo returns all prices times *factor*."""
+    def _refresh_readjusted(cache, cached_df, factor, full=None):
+        """Refresh *cached_df* while Yahoo returns all prices times *factor*.
+
+        *full* is the full history before that factor, or an exception that its
+        download raises.
+        """
+        end = date(2025, 12, 17)
+        if full is None:
+            full = _make_yf_download_result(date(2025, 11, 3), end)
 
         def download(symbol, period=None, **kwargs):
             if period is None:
-                df = _download_range(symbol, **kwargs)
-            elif full_history:
-                df = _make_yf_download_result(start, end)
-            else:
-                return pd.DataFrame()
-            return df * factor
+                return _download_range(symbol, **kwargs) * factor
+            if isinstance(full, Exception):
+                raise full
+            return full * factor
 
         with (
             patch("optopsy.data._yf_helpers._yf_cache", cache),

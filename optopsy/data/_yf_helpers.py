@@ -69,13 +69,14 @@ def _yf_fetch_and_cache(
 
     Yahoo readjusts all earlier prices after a split or dividend, so the tail
     is appended only when the oldest cached closes are still the same.
-    Otherwise the full history is fetched again.  This also repairs caches
-    that already contain more than one price scale.
+    Otherwise the full history is fetched again and replaces the cache.  This
+    also repairs caches that already contain more than one price scale.
 
     Returns the updated cached DataFrame, or None when yfinance returns no
-    data on a cold cache or for that full refetch.  Exceptions from yfinance
-    (``OSError``, ``ValueError``) are **not** caught here — callers are
-    responsible for handling them.
+    data on a cold cache, or when that full refetch fails or returns no data.
+    Exceptions from yfinance (``OSError``, ``ValueError``) are caught only for
+    the full refetch, because callers may fall back to the cached prices.
+    Everywhere else callers are responsible for handling them.
     """
     import yfinance as yf
 
@@ -113,9 +114,18 @@ def _yf_fetch_and_cache(
             oldest, _normalise_yf_df(check, symbol)
         ):
             _log.info("Cached %s prices were readjusted, refetching", symbol)
-            raw = yf.download(symbol, period="max", progress=False)
+            try:
+                raw = yf.download(symbol, period="max", progress=False)
+            except (OSError, ValueError) as exc:
+                _log.warning("Full refetch of %s failed: %s", symbol, exc)
+                return None
             if raw.empty:
                 return None
+            # Replace, not merge: a date missing from the new history would
+            # keep its row on the old price scale.
+            full = _normalise_yf_df(raw, symbol)
+            _yf_cache.write(_YF_CACHE_CATEGORY, symbol, full)
+            return full
 
     if not raw.empty:
         new_data = _normalise_yf_df(raw, symbol)
