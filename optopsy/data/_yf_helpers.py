@@ -40,6 +40,22 @@ def _same_price_basis(cached: pd.DataFrame, fresh: pd.DataFrame) -> bool:
     return bool((diff <= _YF_PRICE_TOLERANCE * both["close_old"].abs()).all())
 
 
+def _forget_yf_responses() -> None:
+    """Drop the responses that yfinance keeps in memory for past date ranges.
+
+    yfinance answers a repeated request for a range that has already ended from
+    a cache that lasts as long as the process.  Without this, a long-running
+    process would keep getting the closes from before a split.
+    """
+    import yfinance.data as yf_data
+
+    # The class is YfData in current yfinance and TickerData in early 0.2.x.
+    for name in ("YfData", "TickerData"):
+        cache_get = getattr(getattr(yf_data, name, None), "cache_get", None)
+        if hasattr(cache_get, "cache_clear"):
+            cache_get.cache_clear()
+
+
 def _snap_to_weekday(dt: date, *, forward: bool = False) -> date:
     """Snap a date to the nearest weekday (Mon–Fri).
 
@@ -70,7 +86,9 @@ def _yf_fetch_and_cache(
     Yahoo readjusts all earlier prices after a split or dividend, so the tail
     is appended only when the oldest cached closes are still the same.
     Otherwise the full history is fetched again and replaces the cache.  This
-    also repairs caches that already contain more than one price scale.
+    also repairs caches that already contain more than one price scale.  The
+    closes for that comparison are requested from Yahoo again every time, not
+    taken from the responses yfinance keeps in memory.
 
     Returns the updated cached DataFrame, or None when yfinance returns no
     data on a cold cache, or when that full refetch fails or returns no data.
@@ -104,6 +122,7 @@ def _yf_fetch_and_cache(
 
         oldest = cached.sort_values("date").head(_YF_CHECK_ROWS)
         oldest_dates = pd.to_datetime(oldest["date"]).dt.date
+        _forget_yf_responses()
         check = yf.download(
             symbol,
             start=str(oldest_dates.min()),

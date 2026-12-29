@@ -638,6 +638,47 @@ class TestYfFetchAndCache:
         ):
             return _yf_fetch_and_cache("SPY", cached_df, end), mock_dl
 
+    def test_split_between_two_refreshes_in_one_process(self, tmp_path):
+        """A response yfinance kept from an earlier refresh does not hide a split."""
+        from yfinance.data import YfData
+
+        cache = ParquetCache(str(tmp_path))
+        first = date(2025, 11, 3)
+        cached_df = _make_cached_df("SPY", first, date(2025, 12, 5))
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+        now = pd.Timestamp("2025-12-17 15:00")
+        factor = 1.0
+
+        def download(symbol, period=None, start=None, end=None, **kwargs):
+            if period is not None:
+                return _make_yf_download_result(first, now.date()) * factor
+            # Like yfinance: a range that ended more than 30 minutes ago goes
+            # through YfData.cache_get, which keeps the response.
+            data = YfData()
+            past = pd.Timestamp(end) + pd.Timedelta(minutes=30) <= now
+            get = data.cache_get if past else data.get
+            params = {"period1": start, "period2": end}
+            return _download_range(symbol, start, end) * get(url=symbol, params=params)
+
+        YfData.cache_get.cache_clear()
+        try:
+            with (
+                patch("optopsy.data._yf_helpers._yf_cache", cache),
+                patch("optopsy.ui.tools._helpers._yf_cache", cache),
+                patch("yfinance.download", side_effect=download),
+                patch.object(YfData, "get", side_effect=lambda *a, **kw: factor),
+            ):
+                cached_df = _yf_fetch_and_cache("SPY", cached_df, date(2025, 12, 10))
+                assert cached_df["close"].tolist() == [102.0] * len(cached_df)
+
+                factor = 0.1  # 10-for-1 split
+                result = _yf_fetch_and_cache("SPY", cached_df, now.date())
+        finally:
+            YfData.cache_get.cache_clear()
+
+        assert len(result) > len(cached_df)
+        assert result["close"].tolist() == [102.0 * 0.1] * len(result)
+
     def test_partial_last_bar_is_replaced(self, tmp_path):
         """The bar of an unfinished session is overwritten, without a full refetch."""
         cache = ParquetCache(str(tmp_path))
