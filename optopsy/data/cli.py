@@ -31,6 +31,9 @@ def _format_bytes(n: int | float) -> str:
     """Format a byte count as a human-readable string (e.g. ``"1.2 MB"``)."""
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024:
+            if f"{n:.1f}" == "1024.0":
+                n = n / 1024
+                continue
             return f"{n:.1f} {unit}"
         n = n / 1024
     return f"{n:.1f} TB"

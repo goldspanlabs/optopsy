@@ -135,3 +135,8 @@ def test_cmd_cache_clear_all(mock_cache_cls, capsys):
     captured = capsys.readouterr()
     assert "5" in captured.out
     assert "SPY" not in captured.out
+
+
+def test_format_bytes_promotes_when_rounded_value_reaches_next_unit():
+    assert _format_bytes(1024**2 - 1) == "1.0 MB"
+    assert _format_bytes(1024**2 - 512) == "1023.5 KB"
