@@ -640,7 +640,14 @@ class TestYfFetchAndCache:
 
     def test_split_between_two_refreshes_in_one_process(self, tmp_path):
         """A response yfinance kept from an earlier refresh does not hide a split."""
-        from yfinance.data import YfData
+        import yfinance.data as yf_data
+
+        # YfData is a singleton. Early 0.2.x has TickerData, one per symbol.
+        if hasattr(yf_data, "YfData"):
+            data_cls, data = yf_data.YfData, yf_data.YfData()
+        else:
+            data_cls = yf_data.TickerData
+            data = data_cls("SPY")
 
         cache = ParquetCache(str(tmp_path))
         first = date(2025, 11, 3)
@@ -653,20 +660,19 @@ class TestYfFetchAndCache:
             if period is not None:
                 return _make_yf_download_result(first, now.date()) * factor
             # Like yfinance: a range that ended more than 30 minutes ago goes
-            # through YfData.cache_get, which keeps the response.
-            data = YfData()
+            # through cache_get, which keeps the response.
             past = pd.Timestamp(end) + pd.Timedelta(minutes=30) <= now
             get = data.cache_get if past else data.get
             params = {"period1": start, "period2": end}
             return _download_range(symbol, start, end) * get(url=symbol, params=params)
 
-        YfData.cache_get.cache_clear()
+        data_cls.cache_get.cache_clear()
         try:
             with (
                 patch("optopsy.data._yf_helpers._yf_cache", cache),
                 patch("optopsy.ui.tools._helpers._yf_cache", cache),
                 patch("yfinance.download", side_effect=download),
-                patch.object(YfData, "get", side_effect=lambda *a, **kw: factor),
+                patch.object(data_cls, "get", side_effect=lambda *a, **kw: factor),
             ):
                 cached_df = _yf_fetch_and_cache("SPY", cached_df, date(2025, 12, 10))
                 assert cached_df["close"].tolist() == [102.0] * len(cached_df)
@@ -674,7 +680,7 @@ class TestYfFetchAndCache:
                 factor = 0.1  # 10-for-1 split
                 result = _yf_fetch_and_cache("SPY", cached_df, now.date())
         finally:
-            YfData.cache_get.cache_clear()
+            data_cls.cache_get.cache_clear()
 
         assert len(result) > len(cached_df)
         assert result["close"].tolist() == [102.0 * 0.1] * len(result)
