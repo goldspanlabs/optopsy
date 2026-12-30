@@ -122,6 +122,7 @@ def _strategy_engine(
         slippage: Slippage mode - "mid", "spread", "liquidity", or "per_leg"
         fill_ratio: Base fill ratio (0.0-1.0)
         reference_volume: Volume threshold for liquid options
+        commission: Fee settings applied at entry and exit. None skips commissions.
         per_leg_slippage: Additive penalty per additional leg (per_leg mode)
 
     Returns:
