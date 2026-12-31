@@ -46,6 +46,66 @@ Any DataFrame with a `close`/`Close` column and dates (as index or column) will 
 !!! note "Synthetic Fallback"
     When `stock_data` is omitted, covered strategies use deep ITM calls as synthetic stock positions. This is useful when you only have options data available.
 
+### As-traded closes for a historical option chain
+
+If your chain lacks `underlying_price` and the stock later split, request
+**unadjusted** daily closes. After a 4-for-1 split, an adjusted chart would show
+a historical close of 200 as 50, while the strike in the original file stays at 200.
+
+This example pairs an AAPL options CSV with [daily candles](https://sosovalue.com/developer/docs/reference/v3-candles).
+It uses `requests` (included in `optopsy[data]`) and a [SoSoValue Develop](https://sosovalue.com/developer)
+key in `SOSO_API_KEY`. Use a range that fits one page of up to 2,000 daily bars.
+
+```python
+import os
+
+import pandas as pd
+import requests
+
+import optopsy as op
+
+data = op.csv_data("AAPL_options.csv")
+if set(data["underlying_symbol"]) != {"AAPL"} or data["quote_date"].isna().any():
+    raise ValueError("Expected a single AAPL chain with dated quotes")
+dates = set(data["quote_date"].dt.strftime("%Y-%m-%d"))
+
+response = requests.get(
+    "https://openapi.sosovalue.com/openapi/v3/instruments/AAPL.US/candles",
+    headers={"x-soso-api-key": os.environ["SOSO_API_KEY"]},
+    params={
+        "interval": "1d",
+        "price_type": "official_close",
+        "adjust": "unadjusted",
+        "from": min(dates),
+        "to": max(dates),
+        "limit": 2000,
+    },
+    timeout=15,
+    allow_redirects=False,
+)
+if response.status_code != 200:
+    raise RuntimeError(f"HTTP {response.status_code}")
+page = response.json()
+if str(page.get("code")) != "0" or page.get("warnings"):
+    raise ValueError("Check candle access and coverage")
+
+closes = {}
+for bar in page["data"]["candles"]:
+    day, close = bar["trade_date"], float(bar["close"])
+    if day in closes or bar.get("provisional") or not 0 < close < float("inf"):
+        raise ValueError(f"Invalid or unfinalized close on {day}")
+    closes[day] = close
+if not dates.issubset(closes):
+    raise ValueError("Missing quote dates. Check coverage or request smaller windows.")
+
+stock = pd.DataFrame(closes.items(), columns=["quote_date", "close"])
+results = op.covered_call(data, stock_data=stock)
+```
+
+Match `trade_date` to the option quote date. Optopsy joins on both entry and exit
+dates, so a missing close can silently drop a trade. The coverage check catches
+that before the strategy runs.
+
 ## Covered Call
 
 #### Description
