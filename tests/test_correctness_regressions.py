@@ -2322,6 +2322,13 @@ class TestStrategyAndSimulatorSecondPassRegressions:
             res.trade_log["equity"].iloc[-1]
         )
 
+        # Seven flat days and one gain on Jan 10, including the 16:00 close.
+        expected_sharpe = (365 / 8) ** 0.5
+        assert res.summary["sharpe_ratio"] == pytest.approx(expected_sharpe)
+        assert res.leg_results["intraday"].summary["sharpe_ratio"] == pytest.approx(
+            expected_sharpe
+        )
+
     def test_diagonal_enforces_distinct_strikes_and_uses_distinct_default_deltas(
         self, calendar_data
     ):
