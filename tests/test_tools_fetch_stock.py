@@ -118,36 +118,31 @@ def test_fresh_cache_skips_fetch(tmp_path):
 
 
 def test_stale_cache_fetches_incremental(tmp_path):
-    """When cache is stale, only the gap between cache max and today is fetched."""
+    """When cache is stale, only the gap from cache max to today is fetched."""
     cache = ParquetCache(str(tmp_path))
     cache_end = date.today() - timedelta(days=10)
     cached_df = _make_cached_df("SPY", date(2020, 1, 1), cache_end)
     cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
-    # _make_cached_df uses freq="B" (business days), so the actual last date
-    # may be earlier than cache_end if it falls on a weekend.
-    # _yf_fetch_and_cache snaps both end_dt (backward) and fetch_start
-    # (forward) to weekdays, so expected values must account for that.
+    # The last cached row is fetched again, and _yf_fetch_and_cache snaps
+    # end_dt backward to a weekday.
     from optopsy.data._yf_helpers import _snap_to_weekday
 
-    actual_cache_max = pd.to_datetime(cached_df["date"]).dt.date.max()
+    expected_start = str(cached_df["date"].iloc[-1].date())
     snapped_end = _snap_to_weekday(date.today())
-    expected_start = str(
-        _snap_to_weekday(actual_cache_max + timedelta(days=1), forward=True)
-    )
     expected_end = str(snapped_end + timedelta(days=1))
 
-    with patch("yfinance.download") as mock_dl:
-        mock_dl.return_value = _make_yf_download_result(
-            cache_end + timedelta(days=1), date.today()
-        )
+    def download(symbol, start, end, **kwargs):
+        last = date.fromisoformat(end) - timedelta(days=1)
+        return _make_yf_download_result(date.fromisoformat(start), last)
+
+    with patch("yfinance.download", side_effect=download) as mock_dl:
         result = _call_handler({"symbol": "SPY"}, cache)
 
-    mock_dl.assert_called_once()
-    _, kwargs = mock_dl.call_args
-    assert kwargs["start"] == expected_start
-    assert kwargs["end"] == expected_end
-    assert "period" not in kwargs
+    mock_dl.assert_any_call(
+        "SPY", start=expected_start, end=expected_end, progress=False
+    )
+    assert all("period" not in call.kwargs for call in mock_dl.call_args_list)
     assert "Fetched" in result.llm_summary
 
 
@@ -175,6 +170,26 @@ def test_yfinance_error_with_existing_cache(tmp_path):
     # Should still return cached data despite the error
     assert "Fetched" in result.llm_summary
     assert "SPY" in result.llm_summary
+
+
+def test_failed_refetch_after_readjustment(tmp_path):
+    """Cached prices that Yahoo has readjusted are not reported as fetched."""
+    cache = ParquetCache(str(tmp_path))
+    cached_df = _make_cached_df(
+        "SPY", date(2020, 1, 1), date.today() - timedelta(days=10)
+    )
+    cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+    def download(symbol, period=None, start=None, end=None, **kwargs):
+        if period:
+            raise OSError("network error")
+        last = date.fromisoformat(end) - timedelta(days=1)
+        return _make_yf_download_result(date.fromisoformat(start), last) * 0.1
+
+    with patch("yfinance.download", side_effect=download):
+        result = _call_handler({"symbol": "SPY"}, cache)
+
+    assert "No stock data found" in result.llm_summary
 
 
 def test_yfinance_error_no_cache(tmp_path):

@@ -64,6 +64,20 @@ def _make_cached_df(symbol: str, start: date, end: date) -> pd.DataFrame:
     )
 
 
+def _last_date(cached_df: pd.DataFrame) -> str:
+    """Date of the newest cached row, where a warm cache starts fetching."""
+    return str(cached_df["date"].iloc[-1].date())
+
+
+def _download_range(symbol, start, end, **kwargs) -> pd.DataFrame:
+    """yfinance.download for prices that did not change since they were cached.
+
+    Fails when the full history is requested (``period`` without ``start``).
+    """
+    last = date.fromisoformat(end) - timedelta(days=1)
+    return _make_yf_download_result(date.fromisoformat(start), last)
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -140,15 +154,6 @@ def test_warm_cache_fetches_only_tail(tmp_path):
     cached_df = _make_cached_df("SPY", cache_start, cache_end)
     cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
-    # _make_cached_df uses freq="B" so actual max may differ from cache_end;
-    # compute expected fetch start from the real cached max date, snapped
-    # forward to the next weekday (e.g. Sat→Mon).
-    from optopsy.data._yf_helpers import _snap_to_weekday
-
-    actual_cache_max = pd.to_datetime(cached_df["date"]).dt.date.max()
-    expected_fetch_start = str(
-        _snap_to_weekday(actual_cache_max + timedelta(days=1), forward=True)
-    )
     expected_fetch_end = str(date_max + timedelta(days=1))
 
     with (
@@ -156,17 +161,15 @@ def test_warm_cache_fetches_only_tail(tmp_path):
         patch("optopsy.ui.tools._helpers._yf_cache", cache),
         patch("yfinance.download") as mock_dl,
     ):
-        mock_dl.return_value = _make_yf_download_result(
-            actual_cache_max + timedelta(days=1), date_max
-        )
+        mock_dl.side_effect = _download_range
         result = _fetch_stock_data_for_signals(dataset)
 
     assert result is not None
     assert not result.empty
     # Should fetch only the missing tail, not period="max"
-    mock_dl.assert_called_once_with(
+    mock_dl.assert_any_call(
         "SPY",
-        start=expected_fetch_start,
+        start=_last_date(cached_df),
         end=expected_fetch_end,
         progress=False,
     )
@@ -379,8 +382,8 @@ class TestYfFetchAndCache:
         mock_dl.assert_not_called()
         assert result is not None
 
-    def test_monday_fetch_start_snaps_forward(self, tmp_path):
-        """On Monday with cache through Friday, fetch_start snaps Sat→Mon."""
+    def test_monday_with_cache_through_friday_fetches(self, tmp_path):
+        """On Monday with cache through Friday, Friday and Monday are fetched."""
         cache = ParquetCache(str(tmp_path))
         # Cache ends on Friday Dec 12
         cached_df = _make_cached_df("SPY", date(2025, 1, 1), date(2025, 12, 12))
@@ -394,13 +397,12 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(monday, monday)
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, monday)
 
-        # fetch_start should be Monday (snapped from Saturday), not Saturday
-        mock_dl.assert_called_once_with(
+        mock_dl.assert_any_call(
             "SPY",
-            start=str(monday),
+            start=_last_date(cached_df),
             end=str(monday + timedelta(days=1)),
             progress=False,
         )
@@ -434,7 +436,6 @@ class TestYfFetchAndCache:
         cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
         tuesday = date(2025, 12, 16)
-        monday = date(2025, 12, 15)
         assert tuesday.weekday() == 1
 
         with (
@@ -442,12 +443,12 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(monday, tuesday)
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, tuesday)
 
-        mock_dl.assert_called_once_with(
+        mock_dl.assert_any_call(
             "SPY",
-            start=str(monday),
+            start=_last_date(cached_df),
             end=str(tuesday + timedelta(days=1)),
             progress=False,
         )
@@ -470,12 +471,12 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(friday, friday)
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, friday)
 
-        mock_dl.assert_called_once_with(
+        mock_dl.assert_any_call(
             "SPY",
-            start=str(friday),
+            start=_last_date(cached_df),
             end=str(friday + timedelta(days=1)),
             progress=False,
         )
@@ -495,12 +496,12 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(friday, friday)
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, saturday)
 
-        mock_dl.assert_called_once_with(
+        mock_dl.assert_any_call(
             "SPY",
-            start=str(friday),
+            start=_last_date(cached_df),
             end=str(friday + timedelta(days=1)),
             progress=False,
         )
@@ -520,12 +521,12 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(friday, friday)
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, sunday)
 
-        mock_dl.assert_called_once_with(
+        mock_dl.assert_any_call(
             "SPY",
-            start=str(friday),
+            start=_last_date(cached_df),
             end=str(friday + timedelta(days=1)),
             progress=False,
         )
@@ -537,7 +538,6 @@ class TestYfFetchAndCache:
         cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
 
         monday = date(2025, 12, 15)
-        friday = date(2025, 12, 12)
         assert monday.weekday() == 0
 
         with (
@@ -545,15 +545,162 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(friday, monday)
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, monday)
 
-        mock_dl.assert_called_once_with(
+        mock_dl.assert_any_call(
             "SPY",
-            start=str(friday),
+            start=_last_date(cached_df),
             end=str(monday + timedelta(days=1)),
             progress=False,
         )
+
+    # 10:1 split, and a dividend of $0.05 on a $1,000 close
+    @pytest.mark.parametrize("factor", [0.1, 0.99995])
+    def test_readjusted_prices_refetch_full_history(self, tmp_path, factor):
+        """A split or dividend after the last download replaces the cached history."""
+        cache = ParquetCache(str(tmp_path))
+        start = date(2025, 11, 3)
+        cached_df = _make_cached_df("SPY", start, date(2025, 12, 5))
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+        result, _ = self._refresh_readjusted(cache, cached_df, factor)
+
+        assert result["close"].tolist() == [102.0 * factor] * len(result)
+        assert result["date"].is_unique
+
+    def test_mixed_scale_cache_is_repaired(self, tmp_path):
+        """A cache that already got rows appended after a split is fetched again."""
+        cache = ParquetCache(str(tmp_path))
+        start = date(2025, 11, 3)
+        cached_df = _make_cached_df("SPY", start, date(2025, 12, 12))
+        cached_df.loc[cached_df["date"] >= "2025-11-20", "close"] = 102.0 * 0.1
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+        result, _ = self._refresh_readjusted(cache, cached_df, 0.1)
+
+        assert result["close"].tolist() == [102.0 * 0.1] * len(result)
+
+    def test_full_refetch_replaces_cached_rows(self, tmp_path):
+        """A cached date that the new history omits does not keep its old price."""
+        cache = ParquetCache(str(tmp_path))
+        start, end = date(2025, 11, 3), date(2025, 12, 17)
+        cached_df = _make_cached_df("SPY", start, date(2025, 12, 5))
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+        omitted = pd.Timestamp("2025-11-20")
+        full = _make_yf_download_result(start, end).drop(omitted)
+
+        result, _ = self._refresh_readjusted(cache, cached_df, 0.1, full)
+
+        on_disk = cache.read(_YF_CACHE_CATEGORY, "SPY")
+        for df in (result, on_disk):
+            assert omitted not in df["date"].tolist()
+            assert df["close"].tolist() == [102.0 * 0.1] * len(full)
+
+    @pytest.mark.parametrize(
+        "full", [pd.DataFrame(), OSError("timed out"), ValueError("bad response")]
+    )
+    def test_failed_refetch_returns_none(self, tmp_path, full):
+        """Readjusted prices without a new history are not returned or extended."""
+        cache = ParquetCache(str(tmp_path))
+        start = date(2025, 11, 3)
+        cached_df = _make_cached_df("SPY", start, date(2025, 12, 5))
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+        result, mock_dl = self._refresh_readjusted(cache, cached_df, 0.1, full)
+
+        mock_dl.assert_called_with("SPY", period="max", progress=False)
+        assert result is None
+        assert len(cache.read(_YF_CACHE_CATEGORY, "SPY")) == len(cached_df)
+
+    @staticmethod
+    def _refresh_readjusted(cache, cached_df, factor, full=None):
+        """Refresh *cached_df* while Yahoo returns all prices times *factor*.
+
+        *full* is the full history before that factor, or an exception that its
+        download raises.
+        """
+        end = date(2025, 12, 17)
+        if full is None:
+            full = _make_yf_download_result(date(2025, 11, 3), end)
+
+        def download(symbol, period=None, **kwargs):
+            if period is None:
+                return _download_range(symbol, **kwargs) * factor
+            if isinstance(full, Exception):
+                raise full
+            return full * factor
+
+        with (
+            patch("optopsy.data._yf_helpers._yf_cache", cache),
+            patch("optopsy.ui.tools._helpers._yf_cache", cache),
+            patch("yfinance.download", side_effect=download) as mock_dl,
+        ):
+            return _yf_fetch_and_cache("SPY", cached_df, end), mock_dl
+
+    def test_split_between_two_refreshes_in_one_process(self, tmp_path):
+        """A response yfinance kept from an earlier refresh does not hide a split."""
+        import yfinance.data as yf_data
+
+        # YfData is a singleton. Early 0.2.x has TickerData, one per symbol.
+        if hasattr(yf_data, "YfData"):
+            data_cls, data = yf_data.YfData, yf_data.YfData()
+        else:
+            data_cls = yf_data.TickerData
+            data = data_cls("SPY")
+
+        cache = ParquetCache(str(tmp_path))
+        first = date(2025, 11, 3)
+        cached_df = _make_cached_df("SPY", first, date(2025, 12, 5))
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+        now = pd.Timestamp("2025-12-17 15:00")
+        factor = 1.0
+
+        def download(symbol, period=None, start=None, end=None, **kwargs):
+            if period is not None:
+                return _make_yf_download_result(first, now.date()) * factor
+            # Like yfinance: a range that ended more than 30 minutes ago goes
+            # through cache_get, which keeps the response.
+            past = pd.Timestamp(end) + pd.Timedelta(minutes=30) <= now
+            get = data.cache_get if past else data.get
+            params = {"period1": start, "period2": end}
+            return _download_range(symbol, start, end) * get(url=symbol, params=params)
+
+        data_cls.cache_get.cache_clear()
+        try:
+            with (
+                patch("optopsy.data._yf_helpers._yf_cache", cache),
+                patch("optopsy.ui.tools._helpers._yf_cache", cache),
+                patch("yfinance.download", side_effect=download),
+                patch.object(data_cls, "get", side_effect=lambda *a, **kw: factor),
+            ):
+                cached_df = _yf_fetch_and_cache("SPY", cached_df, date(2025, 12, 10))
+                assert cached_df["close"].tolist() == [102.0] * len(cached_df)
+
+                factor = 0.1  # 10-for-1 split
+                result = _yf_fetch_and_cache("SPY", cached_df, now.date())
+        finally:
+            data_cls.cache_get.cache_clear()
+
+        assert len(result) > len(cached_df)
+        assert result["close"].tolist() == [102.0 * 0.1] * len(result)
+
+    def test_partial_last_bar_is_replaced(self, tmp_path):
+        """The bar of an unfinished session is overwritten, without a full refetch."""
+        cache = ParquetCache(str(tmp_path))
+        end = date(2025, 12, 17)
+        cached_df = _make_cached_df("SPY", date(2025, 11, 3), date(2025, 12, 16))
+        cached_df.loc[cached_df.index[-1], "close"] = 90.0
+        cache.write(_YF_CACHE_CATEGORY, "SPY", cached_df)
+
+        with (
+            patch("optopsy.data._yf_helpers._yf_cache", cache),
+            patch("optopsy.ui.tools._helpers._yf_cache", cache),
+            patch("yfinance.download", side_effect=_download_range),
+        ):
+            result = _yf_fetch_and_cache("SPY", cached_df, end)
+
+        assert result["close"].tolist() == [102.0] * len(result)
 
     def test_tail_merges_and_persists(self, tmp_path):
         """Tail fetch data is merged with existing cache and persisted to disk."""
@@ -568,9 +715,7 @@ class TestYfFetchAndCache:
             patch("optopsy.ui.tools._helpers._yf_cache", cache),
             patch("yfinance.download") as mock_dl,
         ):
-            mock_dl.return_value = _make_yf_download_result(
-                actual_cache_max + timedelta(days=1), end
-            )
+            mock_dl.side_effect = _download_range
             _yf_fetch_and_cache("SPY", cached_df, end)
 
         on_disk = cache.read(_YF_CACHE_CATEGORY, "SPY")
