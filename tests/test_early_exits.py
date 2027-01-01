@@ -614,3 +614,193 @@ class TestMaxHoldDaysValidation:
                 leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
                 max_hold_days=5.0,
             )
+
+
+class TestEarlyExitsSkipMissingQuotes:
+    """Early-exit scanning must ignore intermediate rows with missing or non-finite quotes."""
+
+    @staticmethod
+    def _day0_entry_dates():
+        return pd.DataFrame(
+            {
+                "underlying_symbol": ["SPX"],
+                "quote_date": [datetime.datetime(2018, 1, 1)],
+            }
+        )
+
+    def test_max_hold_days_skips_nan_intermediate_and_exits_on_next_valid_day(
+        self, multi_date_data
+    ):
+        """An unquotable day at max_hold_days must not fire a NaN exit when a later valid day exists."""
+        df = multi_date_data.copy()
+        day5_mask = (df["option_type"] == "call") & (
+            df["quote_date"] == datetime.datetime(2018, 1, 6)
+        )
+        df.loc[day5_mask, "bid"] = float("nan")
+
+        result = op.long_calls(
+            df,
+            leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
+            max_hold_days=5,
+            entry_dates=self._day0_entry_dates(),
+            raw=True,
+        )
+        assert len(result) == 1
+        assert result["exit_type"].iloc[0] == "max_hold"
+        assert result["_early_exit_date"].iloc[0] == pd.Timestamp("2018-01-11")
+        # Default slippage="spread" exits long at bid (2.90 vs entry ask 6.10)
+        assert result["exit"].iloc[0] == pytest.approx(2.90)
+        assert result["pct_change"].iloc[0] == pytest.approx((2.90 - 6.10) / 6.10)
+
+    def test_max_hold_days_preserves_planned_exit_when_only_intermediate_is_nan(
+        self, multi_date_data
+    ):
+        """When the only date reaching max_hold_days has a NaN quote, keep the valid planned exit."""
+        df = multi_date_data.copy()
+        # Keep only entry (day 0), day 5 (unquotable), and planned exit (day 20)
+        keep_dates = {
+            datetime.datetime(2018, 1, 1),
+            datetime.datetime(2018, 1, 6),
+            datetime.datetime(2018, 1, 21),
+        }
+        df = df[
+            (df["option_type"] == "call") & (df["quote_date"].isin(keep_dates))
+        ].copy()
+        df.loc[df["quote_date"] == datetime.datetime(2018, 1, 6), "ask"] = float("nan")
+
+        result = op.long_calls(
+            df,
+            leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
+            max_entry_dte=30,
+            exit_dte=10,
+            max_hold_days=5,
+            entry_dates=self._day0_entry_dates(),
+            raw=True,
+        )
+        assert len(result) == 1
+        assert result["exit_type"].iloc[0] == "expiration"
+        assert result["exit"].iloc[0] == pytest.approx(7.90)
+        assert result["pct_change"].iloc[0] == pytest.approx((7.90 - 6.10) / 6.10)
+
+    def test_nan_duplicate_before_valid_quote_does_not_shadow_early_exit(
+        self, multi_date_data
+    ):
+        """A NaN bid/ask row preceding a valid same-day quote must not hide the valid quote."""
+        df = multi_date_data.copy()
+        day10_call = df[
+            (df["option_type"] == "call")
+            & (df["quote_date"] == datetime.datetime(2018, 1, 11))
+        ].copy()
+        day10_call["bid"] = float("nan")
+        day10_call["ask"] = float("nan")
+        df = pd.concat([df, day10_call], ignore_index=True)
+        # Put the NaN duplicate ahead of the valid Day 10 row
+        nan_idx = df.index[-1]
+        day10_valid_idx = df[
+            (df["option_type"] == "call")
+            & (df["quote_date"] == datetime.datetime(2018, 1, 11))
+            & df["bid"].notna()
+        ].index[0]
+        order = list(df.index)
+        order.remove(nan_idx)
+        order.insert(order.index(day10_valid_idx), nan_idx)
+        df = df.loc[order].reset_index(drop=True)
+
+        result = op.long_calls(
+            df,
+            leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
+            max_hold_days=10,
+            entry_dates=self._day0_entry_dates(),
+            raw=True,
+        )
+        assert len(result) == 1
+        assert result["exit_type"].iloc[0] == "max_hold"
+        assert result["exit"].iloc[0] == pytest.approx(2.90)
+        assert result["pct_change"].iloc[0] == pytest.approx((2.90 - 6.10) / 6.10)
+
+    def test_non_finite_quote_skipped_for_max_hold_days(self, multi_date_data):
+        """Infinite bid/ask quotes on an intermediate day must be ignored."""
+        df = multi_date_data.copy()
+        day5_mask = (df["option_type"] == "call") & (
+            df["quote_date"] == datetime.datetime(2018, 1, 6)
+        )
+        df.loc[day5_mask, "ask"] = float("inf")
+
+        result = op.long_calls(
+            df,
+            leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
+            max_hold_days=5,
+            entry_dates=self._day0_entry_dates(),
+            raw=True,
+        )
+        assert len(result) == 1
+        assert result["exit_type"].iloc[0] == "max_hold"
+        assert result["_early_exit_date"].iloc[0] == pd.Timestamp("2018-01-11")
+        assert result["exit"].iloc[0] == pytest.approx(2.90)
+
+    def test_nullable_float64_pd_na_quote_skipped(self, multi_date_data):
+        """Nullable Float64 pd.NA quotes on an intermediate day must not corrupt early exits."""
+        df = multi_date_data.copy()
+        df["bid"] = df["bid"].astype("Float64")
+        df["ask"] = df["ask"].astype("Float64")
+        day5_mask = (df["option_type"] == "call") & (
+            df["quote_date"] == datetime.datetime(2018, 1, 6)
+        )
+        df.loc[day5_mask, "bid"] = pd.NA
+
+        result = op.long_calls(
+            df,
+            leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
+            max_hold_days=5,
+            entry_dates=self._day0_entry_dates(),
+            raw=True,
+        )
+        assert len(result) == 1
+        assert result["exit_type"].iloc[0] == "max_hold"
+        assert result["exit"].iloc[0] == pytest.approx(2.90)
+
+    def test_multi_leg_spread_skips_date_with_missing_leg_quote(
+        self, multi_date_spread_data
+    ):
+        """Multi-leg early exits must skip days where any leg has a missing quote."""
+        df = multi_date_spread_data.copy()
+        day5_short_leg = (df["strike"] == 205.0) & (
+            df["quote_date"] == datetime.datetime(2018, 1, 6)
+        )
+        df.loc[day5_short_leg, "ask"] = float("nan")
+
+        result = op.long_call_spread(
+            df,
+            leg1_delta={"target": 0.50, "min": 0.40, "max": 0.60},
+            leg2_delta={"target": 0.30, "min": 0.20, "max": 0.40},
+            max_hold_days=5,
+            entry_dates=self._day0_entry_dates(),
+            raw=True,
+        )
+        assert len(result) == 1
+        assert result["exit_type"].iloc[0] == "max_hold"
+        assert pd.notna(result["total_exit_proceeds"].iloc[0])
+        # Default slippage="spread": Day 10 long bid 2.90 - short ask 1.10 = 1.80
+        # vs entry debit (long ask 6.10 - short bid 2.90 = 3.20) => -43.75%
+        assert result["pct_change"].iloc[0] == pytest.approx((1.80 - 3.20) / 3.20)
+
+    def test_simulate_not_poisoned_by_missing_intermediate_quote(self, multi_date_data):
+        """Skipping unquotable intermediate days keeps simulate() equity and drawdown finite."""
+        df = multi_date_data.copy()
+        day5_mask = (df["option_type"] == "call") & (
+            df["quote_date"] == datetime.datetime(2018, 1, 6)
+        )
+        df.loc[day5_mask, "bid"] = float("nan")
+
+        sim = op.simulate(
+            df,
+            op.long_calls,
+            capital=100_000,
+            leg1_delta={"target": 0.30, "min": 0.15, "max": 0.40},
+            max_hold_days=5,
+            entry_dates=self._day0_entry_dates(),
+        )
+        assert sim.trade_log["realized_pnl"].notna().all()
+        assert sim.equity_curve.notna().all()
+        # 1 contract: entry ask 6.10 -> day 10 bid 2.90 => -$320 on $100k capital
+        assert sim.summary["max_drawdown"] == pytest.approx(-320.0 / 100_000.0)

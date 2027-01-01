@@ -35,6 +35,13 @@ def _resolve_col(df: pd.DataFrame, candidates: Tuple[str, ...]) -> Optional[str]
     return None
 
 
+def _has_valid_quotes(df: pd.DataFrame) -> np.ndarray:
+    """Return a boolean mask of rows with finite bid and ask quotes."""
+    bid = df["bid"].to_numpy(dtype=np.float64, na_value=np.nan)
+    ask = df["ask"].to_numpy(dtype=np.float64, na_value=np.nan)
+    return np.isfinite(bid) & np.isfinite(ask)
+
+
 def _apply_early_exits(
     result: pd.DataFrame,
     data: pd.DataFrame,
@@ -111,6 +118,8 @@ def _prepare_chain_for_exits(
         mask &= (data["quote_date"] > min_date).to_numpy()
     if max_date is not None and pd.notna(max_date) and "quote_date" in data.columns:
         mask &= (data["quote_date"] < max_date).to_numpy()
+    if {"bid", "ask"}.issubset(data.columns):
+        mask &= _has_valid_quotes(data)
 
     keep_cols = list(
         dict.fromkeys(
@@ -522,6 +531,9 @@ def _get_intermediate_snapshots(
                 )
             ]
 
+        if {"bid", "ask"}.issubset(data_subset.columns):
+            data_subset = data_subset.loc[_has_valid_quotes(data_subset)]
+
         if data_subset.empty:
             return pd.DataFrame(columns=["_trade_id", "quote_date", "_mid"])
 
@@ -678,8 +690,11 @@ def _replace_exits_single_leg(
         ]
     else:
         # Pre-filter raw chain to triggered exit dates before deduplicating
-        data_exit = data.loc[
+        exit_candidates = data.loc[
             data["quote_date"].isin(trig_dates), data_exit_keys + exit_price_cols
+        ]
+        data_exit = exit_candidates.loc[
+            _has_valid_quotes(exit_candidates)
         ].drop_duplicates(subset=data_exit_keys, keep="first")
 
     lookup = lookup.merge(data_exit, on=data_exit_keys, how="inner")
@@ -782,8 +797,9 @@ def _replace_exits_multi_leg(
             prepared_data["quote_date"].isin(trig_dates), data_cols
         ]
     else:
-        data_merge = data.loc[
-            data["quote_date"].isin(trig_dates), data_cols
+        exit_candidates = data.loc[data["quote_date"].isin(trig_dates), data_cols]
+        data_merge = exit_candidates.loc[
+            _has_valid_quotes(exit_candidates)
         ].drop_duplicates(subset=merge_cols, keep="first")
 
     if data_merge.empty:
