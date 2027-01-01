@@ -1,7 +1,10 @@
 """Data quality check tool handler: check_data_quality."""
 
+from typing import Any
+
 import pandas as pd
 
+from ...checks import _dtype_matches, expected_types
 from ._dispatch import (
     _STRIKE_THRESHOLDS,
     ToolContext,
@@ -9,6 +12,18 @@ from ._dispatch import (
     _require_dataset,
 )
 from ._schemas import CALENDAR_STRATEGIES, STRATEGY_OPTION_TYPE
+
+
+def _canonical_option_type(value: Any) -> str | None:
+    """Normalize option_type labels (e.g. 'c'/'p', 'Call'/'Put') to 'call'/'put'."""
+    if not isinstance(value, str):
+        return None
+    norm = value.strip().lower()
+    if norm in ("c", "call"):
+        return "call"
+    if norm in ("p", "put"):
+        return "put"
+    return norm
 
 
 def _handle_check_data_quality(arguments: dict, context: ToolContext):
@@ -27,25 +42,13 @@ def _handle_check_data_quality(arguments: dict, context: ToolContext):
     # ---------------------------------------------------------------
     # 1. Required columns check
     # ---------------------------------------------------------------
-    _CORE_REQUIRED_COLS: dict[str, tuple[str, ...]] = {
-        "underlying_symbol": ("object", "str"),
-        "option_type": ("object", "str"),
-        "expiration": ("datetime64[ns]", "datetime64[us]"),
-        "quote_date": ("datetime64[ns]", "datetime64[us]"),
-        "strike": ("int64", "float64"),
-        "bid": ("int64", "float64"),
-        "ask": ("int64", "float64"),
-        "delta": ("int64", "float64"),
-    }
-
-    df_types = df.dtypes.astype(str).to_dict()
     missing_cols: list[str] = []
     dtype_mismatches: list[str] = []
-    for col, expected in _CORE_REQUIRED_COLS.items():
-        if col not in df_types:
+    for col, expected in expected_types.items():
+        if col not in df.columns:
             missing_cols.append(col)
-        elif all(df_types[col] != t for t in expected):
-            dtype_mismatches.append(f"{col} (got {df_types[col]})")
+        elif not _dtype_matches(df[col], expected):
+            dtype_mismatches.append(f"{col} (got {df[col].dtype})")
 
     if missing_cols:
         findings.append(f"FAIL: missing required columns: {', '.join(missing_cols)}")
@@ -291,7 +294,10 @@ def _handle_check_data_quality(arguments: dict, context: ToolContext):
     # 9. Option type balance
     if strategy_name and "option_type" in df.columns:
         required_type = STRATEGY_OPTION_TYPE.get(strategy_name)
-        types_present = set(df["option_type"].dropna().unique())
+        normalized_types = (
+            df["option_type"].dropna().map(_canonical_option_type).dropna()
+        )
+        types_present = set(normalized_types.unique())
 
         if required_type is None:
             # Strategy needs both calls and puts
@@ -307,8 +313,8 @@ def _handle_check_data_quality(arguments: dict, context: ToolContext):
                     f"(required for {strategy_name})\n"
                 )
             else:
-                call_count = int((df["option_type"] == "call").sum())
-                put_count = int((df["option_type"] == "put").sum())
+                call_count = int((normalized_types == "call").sum())
+                put_count = int((normalized_types == "put").sum())
                 findings.append(
                     f"PASS: both calls ({call_count:,}) and puts "
                     f"({put_count:,}) present for {strategy_name}"
@@ -329,7 +335,7 @@ def _handle_check_data_quality(arguments: dict, context: ToolContext):
                     f"(required for {strategy_name})\n"
                 )
             else:
-                required_count = int((df["option_type"] == required_type).sum())
+                required_count = int((normalized_types == required_type).sum())
                 findings.append(
                     f"PASS: required option type '{required_type}' present "
                     f"({required_count:,}) for {strategy_name}"
