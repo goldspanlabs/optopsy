@@ -16,6 +16,14 @@ from ._helpers import (
 # ---------------------------------------------------------------------------
 
 
+def _to_float64(series: pd.Series) -> pd.Series:
+    """Convert a Series to float64 with nullable NA values normalized to NaN."""
+    return pd.Series(
+        series.to_numpy(dtype="float64", na_value=float("nan")),
+        index=series.index,
+    )
+
+
 def _compute_mfi(
     high: "pd.Series | None",
     low: "pd.Series | None",
@@ -27,13 +35,22 @@ def _compute_mfi(
     period = int(period)
     if high is None or low is None or period <= 0 or len(close) <= period:
         return None
-    tp = (
-        high.astype("float64") + low.astype("float64") + close.astype("float64")
-    ) / 3.0
-    rmf = tp * volume.astype("float64")
+    tp = (_to_float64(high) + _to_float64(low) + _to_float64(close)) / 3.0
+    rmf = tp * _to_float64(volume)
     tp_diff = tp.diff()
-    pos_mf = rmf.where(tp_diff > 0, 0.0).rolling(period, min_periods=period).sum()
-    neg_mf = rmf.where(tp_diff < 0, 0.0).rolling(period, min_periods=period).sum()
+    valid = rmf.notna() & tp_diff.notna()
+    pos_mf = (
+        rmf.where(tp_diff > 0, 0.0)
+        .where(valid)
+        .rolling(period, min_periods=period)
+        .sum()
+    )
+    neg_mf = (
+        rmf.where(tp_diff < 0, 0.0)
+        .where(valid)
+        .rolling(period, min_periods=period)
+        .sum()
+    )
     total_mf = pos_mf + neg_mf
     mfi = 100.0 * pos_mf / total_mf.replace(0.0, float("nan"))
     mfi.iloc[:period] = float("nan")
