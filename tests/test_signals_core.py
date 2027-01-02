@@ -686,3 +686,167 @@ class TestSignalDates:
 
         assert hasattr(op, "signal_dates")
         assert op.signal_dates is signal_dates
+
+
+# ============================================================================
+# Nullable pd.NA handling in combinators, custom_signal, and signal_dates
+# ============================================================================
+
+
+class TestNullablePdNAHandling:
+    """Signals and combinators must coerce nullable pd.NA to False without crashing."""
+
+    def _prices(self) -> pd.DataFrame:
+        dates = pd.date_range("2024-01-01", periods=4, freq="B")
+        return pd.DataFrame(
+            {
+                "underlying_symbol": "SPY",
+                "quote_date": dates,
+                "close": [100.0, 101.0, 102.0, 103.0],
+            }
+        )
+
+    def test_and_or_combinators_coerce_nullable_boolean_na_to_false(self):
+        from optopsy.signals import and_signals, or_signals
+
+        df = self._prices()
+
+        def sig_na(d):
+            return pd.Series(
+                pd.array([True, False, pd.NA, True], dtype="boolean"), index=d.index
+            )
+
+        def sig_na2(d):
+            return pd.Series(
+                pd.array([False, True, pd.NA, False], dtype="boolean"), index=d.index
+            )
+
+        def sig_true(d):
+            return pd.Series(True, index=d.index, dtype=bool)
+
+        def sig_false(d):
+            return pd.Series(False, index=d.index, dtype=bool)
+
+        for res, expected in [
+            (and_signals(sig_na, sig_true)(df), [True, False, False, True]),
+            (and_signals(sig_na, sig_false)(df), [False, False, False, False]),
+            (or_signals(sig_na, sig_na2)(df), [True, True, False, True]),
+            (or_signals(sig_false, sig_na)(df), [True, False, False, True]),
+        ]:
+            assert res.dtype == bool
+            assert not res.isna().any()
+            assert res.tolist() == expected
+
+    def test_signal_operators_coerce_nullable_boolean_na_to_false(self):
+        df = self._prices()
+        sig_na = signal(
+            lambda d: pd.Series(
+                pd.array([True, False, pd.NA, True], dtype="boolean"), index=d.index
+            )
+        )
+        sig_true = signal(lambda d: pd.Series(True, index=d.index, dtype=bool))
+        sig_false = signal(lambda d: pd.Series(False, index=d.index, dtype=bool))
+
+        res_and = (sig_na & sig_true)(df)
+        assert res_and.dtype == bool
+        assert res_and.tolist() == [True, False, False, True]
+
+        res_or = (sig_false | sig_na)(df)
+        assert res_or.dtype == bool
+        assert res_or.tolist() == [True, False, False, True]
+
+    def test_combinators_with_per_strike_dedup_and_nullable_na(self):
+        """Per-strike combined signals must not leak pd.NA on either fast or dedup paths."""
+        dates = pd.to_datetime(["2024-01-01", "2024-01-01", "2024-01-02"])
+        chain = pd.DataFrame(
+            {
+                "underlying_symbol": "SPY",
+                "quote_date": dates,
+                "strike": [100.0, 105.0, 100.0],
+            }
+        )
+
+        def sig_na(d):
+            vals = [True, False, pd.NA][: len(d)]
+            return pd.Series(pd.array(vals, dtype="boolean"), index=d.index)
+
+        def sig_true(d):
+            return pd.Series(True, index=d.index, dtype=bool)
+
+        sig_true.requires_per_strike = True  # type: ignore[attr-defined]
+
+        res_and = (signal(sig_true) & signal(sig_na))(chain)
+        assert res_and.dtype == bool
+        assert res_and.tolist() == [True, True, False]
+
+        def sig_false(d):
+            return pd.Series(False, index=d.index, dtype=bool)
+
+        res_or = (signal(sig_na) | signal(sig_false))(chain)
+        assert res_or.dtype == bool
+        assert res_or.tolist() == [True, False, False]
+
+    def test_custom_signal_accepts_nullable_int64_float64_and_boolean_with_pd_na(self):
+        base = self._prices()
+        for values, dtype, expected in [
+            ([1, 0, pd.NA, 1], "Int64", [True, False, False, True]),
+            ([1.0, 0.0, pd.NA, 1.0], "Float64", [True, False, False, True]),
+            ([True, False, pd.NA, True], "boolean", [True, False, False, True]),
+        ]:
+            flagged = base[["underlying_symbol", "quote_date"]].copy()
+            flagged["signal"] = pd.array(values, dtype=dtype)
+            sig = custom_signal(flagged)
+            res = sig(base)
+            assert res.dtype == bool
+            assert res.tolist() == expected
+
+    def test_signal_dates_masks_out_object_and_nullable_pd_na(self):
+        df = self._prices()
+
+        def sig_obj(d):
+            return pd.Series([True, False, pd.NA, True], index=d.index, dtype=object)
+
+        res = signal_dates(df, sig_obj)
+        assert list(res["quote_date"]) == [
+            pd.Timestamp("2024-01-01"),
+            pd.Timestamp("2024-01-04"),
+        ]
+
+        def sig_nullable(d):
+            return pd.Series(
+                pd.array([True, pd.NA, False, True], dtype="boolean"), index=d.index
+            )
+
+        res2 = signal_dates(df, sig_nullable)
+        assert list(res2["quote_date"]) == [
+            pd.Timestamp("2024-01-01"),
+            pd.Timestamp("2024-01-04"),
+        ]
+
+    def test_sustained_handles_nullable_boolean_and_object_na(self):
+        df = self._prices()
+
+        def sig_na(d):
+            return pd.Series(
+                pd.array([True, pd.NA, True, True], dtype="boolean"), index=d.index
+            )
+
+        res = sustained(sig_na, days=2)(df)
+        assert res.dtype == bool
+        assert res.tolist() == [False, False, False, True]
+
+        def sig_obj(d):
+            return pd.Series([True, pd.NA, True, True], index=d.index, dtype=object)
+
+        res_obj = sustained(sig_obj, days=2)(df)
+        assert res_obj.dtype == bool
+        assert res_obj.tolist() == [False, False, False, True]
+
+        def sig_per_strike(d):
+            vals = [True, True, pd.NA, True][: len(d)]
+            return pd.Series(pd.array(vals, dtype="boolean"), index=d.index)
+
+        sig_per_strike.requires_per_strike = True  # type: ignore[attr-defined]
+        res_ps = sustained(sig_per_strike, days=1)(df)
+        assert res_ps.dtype == bool
+        assert res_ps.tolist() == [True, True, False, True]
