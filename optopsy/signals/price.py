@@ -269,7 +269,7 @@ def consecutive_up(days: int = 3) -> SignalFunc:
             close = _get_close(group)
             if close is None:
                 return pd.Series(False, index=group.index)
-            up = (close > close.shift(1)).astype(int)
+            up = (close > close.shift(1)).fillna(False).astype(int)
             streak = up.rolling(days, min_periods=days).sum()
             return (streak == days).fillna(False)
 
@@ -292,7 +292,7 @@ def consecutive_down(days: int = 3) -> SignalFunc:
             close = _get_close(group)
             if close is None:
                 return pd.Series(False, index=group.index)
-            down = (close < close.shift(1)).astype(int)
+            down = (close < close.shift(1)).fillna(False).astype(int)
             streak = down.rolling(days, min_periods=days).sum()
             return (streak == days).fillna(False)
 

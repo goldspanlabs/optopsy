@@ -10,6 +10,17 @@ from ._helpers import SignalFunc, _groupby_symbol
 # ---------------------------------------------------------------------------
 
 
+def _as_bool_series(series: pd.Series) -> "pd.Series[bool]":
+    """Coerce a signal Series to plain bool dtype, mapping NA/NaN to False."""
+    if series.dtype == bool:
+        return series
+    return pd.Series(
+        series.to_numpy(dtype=bool, na_value=False),
+        index=series.index,
+        dtype=bool,
+    )
+
+
 def _requires_per_strike(sig: SignalFunc | "Signal") -> bool:
     """Return True if *sig* needs per-strike option rows rather than 1 row/date."""
     return bool(getattr(sig, "requires_per_strike", False))
@@ -31,7 +42,7 @@ def _eval_signal_on_data(
         or "underlying_symbol" not in data.columns
         or "quote_date" not in data.columns
     ):
-        return sig(data)
+        return _as_bool_series(sig(data))
 
     norm_dates = normalize_dates(data["quote_date"])
     dedup_keys = pd.DataFrame(
@@ -45,11 +56,11 @@ def _eval_signal_on_data(
         subset=["underlying_symbol", "_norm_date"], keep="first"
     )
     if first_mask.all():
-        return sig(data)
+        return _as_bool_series(sig(data))
 
     daily = data.loc[first_mask].copy()
     daily_norm_dates = norm_dates.loc[first_mask]
-    daily_mask = sig(daily).fillna(False).astype(bool)
+    daily_mask = _as_bool_series(sig(daily))
 
     lookup = pd.Series(
         daily_mask.values,
@@ -75,7 +86,7 @@ def and_signals(*signals: SignalFunc) -> SignalFunc:
     per_strike = any(_requires_per_strike(s) for s in signals)
 
     def combined(data: pd.DataFrame) -> "pd.Series[bool]":
-        result = pd.Series(True, index=data.index)
+        result = pd.Series(True, index=data.index, dtype=bool)
         for sig in signals:
             result = result & _eval_signal_on_data(
                 sig, data, per_strike_context=per_strike
@@ -97,7 +108,7 @@ def or_signals(*signals: SignalFunc) -> SignalFunc:
     per_strike = any(_requires_per_strike(s) for s in signals)
 
     def combined(data: pd.DataFrame) -> "pd.Series[bool]":
-        result = pd.Series(False, index=data.index)
+        result = pd.Series(False, index=data.index, dtype=bool)
         for sig in signals:
             result = result | _eval_signal_on_data(
                 sig, data, per_strike_context=per_strike
@@ -140,7 +151,7 @@ def sustained(signal_func: SignalFunc, days: int = 5) -> SignalFunc:
         if per_strike:
             # Evaluate on full per-strike data, collapse to 1 bool per (symbol, date),
             # compute rolling minimum across consecutive dates, then map back.
-            raw = signal_func(data).fillna(False).astype(bool)
+            raw = _as_bool_series(signal_func(data))
             norm_dates = normalize_dates(data["quote_date"])
             daily = (
                 pd.DataFrame(
@@ -173,7 +184,7 @@ def sustained(signal_func: SignalFunc, days: int = 5) -> SignalFunc:
             )
 
         def _compute_group(group: pd.DataFrame) -> "pd.Series[bool]":
-            raw = signal_func(group).fillna(False).astype(int)
+            raw = _as_bool_series(signal_func(group)).astype(int)
             return raw.rolling(days).min().fillna(0).astype(bool)
 
         return _groupby_symbol(data, _compute_group)
@@ -201,7 +212,7 @@ def custom_signal(df: pd.DataFrame, flag_col: str = "signal") -> SignalFunc:
     if missing:
         raise ValueError(f"DataFrame is missing required columns: {sorted(missing)}")
 
-    flags = df[flag_col].fillna(False).astype(bool)
+    flags = _as_bool_series(df[flag_col])
     valid = df.loc[flags, ["underlying_symbol", "quote_date"]].copy()
     valid["quote_date"] = normalize_dates(pd.to_datetime(valid["quote_date"]))
     valid_idx = pd.MultiIndex.from_arrays(
@@ -230,7 +241,7 @@ class Signal:
             self.requires_per_strike = True
 
     def __call__(self, data: pd.DataFrame) -> "pd.Series[bool]":
-        return self._func(data)
+        return _as_bool_series(self._func(data))
 
     def __and__(self, other: "Signal | SignalFunc") -> "Signal":
         per_strike = _requires_per_strike(self) or _requires_per_strike(other)
@@ -316,7 +327,7 @@ def signal_dates(
     if not _requires_per_strike(signal_func):
         df = df.drop_duplicates(["underlying_symbol", "quote_date"])
         df = df.sort_values(["underlying_symbol", "quote_date"]).reset_index(drop=True)
-    mask = signal_func(df)
+    mask = _as_bool_series(signal_func(df))
     result = df.loc[mask, ["underlying_symbol", "quote_date"]].drop_duplicates()
     if _requires_per_strike(signal_func):
         result = result.sort_values(["underlying_symbol", "quote_date"])

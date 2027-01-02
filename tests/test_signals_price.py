@@ -434,3 +434,43 @@ class TestConsecutiveUpDown:
             consecutive_up(0)
         with pytest.raises(ValueError, match="days must be >= 1"):
             consecutive_down(-1)
+
+    def test_consecutive_up_down_nullable_float64_with_pd_na(self):
+        """Nullable Float64 closes containing pd.NA should not crash and should break streaks."""
+        dates = pd.date_range("2024-01-01", periods=7, freq="B")
+        data = pd.DataFrame(
+            {
+                "underlying_symbol": "SPX",
+                "quote_date": dates,
+                "close": pd.array(
+                    [100.0, 101.0, 102.0, pd.NA, 99.0, 98.0, 97.0], dtype="Float64"
+                ),
+            }
+        )
+
+        up = consecutive_up(2)(data)
+        assert up.dtype == bool
+        assert up.tolist() == [False, False, True, False, False, False, False]
+
+        down = consecutive_down(2)(data)
+        assert down.dtype == bool
+        assert down.tolist() == [False, False, False, False, False, False, True]
+
+    def test_consecutive_up_down_nullable_int64_with_pd_na(self):
+        """Nullable Int64 closes containing pd.NA should return plain bool without error."""
+        dates = pd.date_range("2024-01-01", periods=5, freq="B")
+        data = pd.DataFrame(
+            {
+                "underlying_symbol": "SPX",
+                "quote_date": dates,
+                "close": pd.array([100, 101, 102, 103, pd.NA], dtype="Int64"),
+            }
+        )
+
+        up = consecutive_up(2)(data)
+        assert up.dtype == bool
+        assert up.tolist() == [False, False, True, True, False]
+
+        down = consecutive_down(2)(data)
+        assert down.dtype == bool
+        assert down.tolist() == [False, False, False, False, False]
