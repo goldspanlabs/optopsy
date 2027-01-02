@@ -8,6 +8,7 @@ DataFrame ready for strategy construction.  It also provides the
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .definitions import evaluated_cols
@@ -17,6 +18,7 @@ from .filters import (
     _cut_options_by_delta,
     _cut_options_by_dte,
     _get,
+    _has_valid_quotes,
     _ltrim,
     _remove_invalid_evaluated_options,
     _remove_min_bid_ask,
@@ -44,6 +46,12 @@ def _get_exits(
     closest exit.
     """
     contract_cols = ["underlying_symbol", "option_type", "expiration", "strike"]
+    if data.empty:
+        return data
+    if "bid" in data.columns and "ask" in data.columns:
+        data = data.loc[_has_valid_quotes(data)]
+        if data.empty:
+            return data
 
     if exit_dte_tolerance == 0:
         exits = _get(data, "dte", exit_dte)
@@ -226,14 +234,16 @@ def _prepare_leg_pool(
     lower_dte = max(0, exit_dte - exit_dte_tolerance)
     with_dte = data if "dte" in data.columns else _assign_dte(data)
 
-    dte_arr = with_dte["dte"].to_numpy()
-    bid_arr = with_dte["bid"].to_numpy()
-    ask_arr = with_dte["ask"].to_numpy()
+    dte_arr = with_dte["dte"].to_numpy(dtype=np.float64, na_value=np.nan)
+    bid_arr = with_dte["bid"].to_numpy(dtype=np.float64, na_value=np.nan)
+    ask_arr = with_dte["ask"].to_numpy(dtype=np.float64, na_value=np.nan)
+    valid_quotes = np.isfinite(bid_arr) & np.isfinite(ask_arr)
 
     # Single fused mask for entry_pool avoids intermediate full-frame copies.
     # Entries must still be at or above exit_dte even when exit_dte_tolerance > 0.
     entry_mask = (
-        (dte_arr >= exit_dte)
+        valid_quotes
+        & (dte_arr >= exit_dte)
         & (dte_arr <= max_entry_dte)
         & (bid_arr > min_bid_ask)
         & (ask_arr > min_bid_ask)
@@ -247,9 +257,9 @@ def _prepare_leg_pool(
     # so unused columns (delta, IV, greeks) aren't copied through dedup & merge.
     upper_exit_dte = min(max_entry_dte, exit_dte + exit_dte_tolerance)
     if exit_dte_tolerance == 0:
-        exit_mask = (dte_arr == exit_dte) & (dte_arr <= max_entry_dte)
+        exit_mask = valid_quotes & (dte_arr == exit_dte) & (dte_arr <= max_entry_dte)
     else:
-        exit_mask = (dte_arr >= lower_dte) & (dte_arr <= upper_exit_dte)
+        exit_mask = valid_quotes & (dte_arr >= lower_dte) & (dte_arr <= upper_exit_dte)
     exit_cols = [c for c in _EXIT_POOL_COLS if c in with_dte.columns]
     exit_candidates = with_dte.loc[exit_mask, exit_cols]
     if exit_dates is not None and not exit_candidates.empty:
