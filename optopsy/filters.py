@@ -39,6 +39,13 @@ def _get(data: pd.DataFrame, col: str, val: Any) -> pd.DataFrame:
     return data.loc[data[col] == val]
 
 
+def _has_valid_quotes(data: pd.DataFrame) -> pd.Series:
+    """Return a boolean mask for rows with finite bid and ask quotes."""
+    bid = data["bid"].to_numpy(dtype=np.float64, na_value=np.nan)
+    ask = data["ask"].to_numpy(dtype=np.float64, na_value=np.nan)
+    return pd.Series(np.isfinite(bid) & np.isfinite(ask), index=data.index)
+
+
 def _remove_min_bid_ask(data: pd.DataFrame, min_bid_ask: float) -> pd.DataFrame:
     """Remove options with bid or ask prices below minimum threshold."""
     return data.loc[(data["bid"] > min_bid_ask) & (data["ask"] > min_bid_ask)]

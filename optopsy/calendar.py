@@ -15,6 +15,7 @@ import pandas as pd
 
 from .filters import (
     _apply_signal_filter,
+    _has_valid_quotes,
     _remove_min_bid_ask,
     _select_closest_delta,
     _trim,
@@ -208,6 +209,10 @@ def _find_calendar_exit_prices(
     )
     if exit_pool.empty:
         return merged.iloc[:0]
+    if "bid" in exit_pool.columns and "ask" in exit_pool.columns:
+        exit_pool = exit_pool.loc[_has_valid_quotes(exit_pool)]
+        if exit_pool.empty:
+            return merged.iloc[:0]
 
     if exit_dte_tolerance == 0:
         # Exact date matching: exit timed relative to front leg (leg1) expiration.
