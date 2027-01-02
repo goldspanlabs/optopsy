@@ -432,7 +432,7 @@ class EODHDProvider(DataProvider):
                 on_status=on_status,
             )
             if error:
-                errors.append(f"{option_type}: {error}")
+                errors.append(f"{option_type}: {error.rstrip('.')}")
                 _status(
                     f"Error fetching {symbol} {option_type} options "
                     f"(saved {new_rows:,} rows before error): {error}"
@@ -444,6 +444,8 @@ class EODHDProvider(DataProvider):
                     f"{new_rows:,}",
                     error,
                 )
+                if "API key" in error or "access denied" in error:
+                    break
             else:
                 _status(f"Done: {new_rows:,} new {option_type} rows for {symbol}")
                 _log.info(
@@ -535,7 +537,7 @@ class EODHDProvider(DataProvider):
         """Generate (from_date, to_date) ~30-day windows, newest first."""
         windows: list[tuple[str, str]] = []
         cur = end
-        while cur > start:
+        while cur.date() >= start.date():
             q_start = max(cur - timedelta(days=30), start)
             windows.append((str(q_start.date()), str(cur.date())))
             cur = q_start - timedelta(days=1)
@@ -618,16 +620,16 @@ class EODHDProvider(DataProvider):
                 on_progress(symbol, option_type, rows_fetched, pct)
 
         if error:
-            _status(f"  Error {win_from}–{win_to} ({option_type}): {error} — skipping")
+            _status(f"  Error {win_from}–{win_to} ({option_type}): {error}")
             _log.warning(
-                "Error fetching %s to %s for %s %s: %s — continuing",
+                "Error fetching %s to %s for %s %s: %s — aborting remaining windows",
                 win_from,
                 win_to,
                 symbol,
                 option_type,
                 error,
             )
-            return rows_fetched, None  # continue, don't abort
+            return rows_fetched, error
 
         if hit_cap and span_days > self._MIN_WINDOW_DAYS:
             # Undo the partial count — subdivision will re-fetch this range fully
@@ -643,7 +645,7 @@ class EODHDProvider(DataProvider):
             )
             mid = from_dt + timedelta(days=span_days // 2)
             # First half: already fetched partial data, re-fetch with smaller window
-            rows_fetched, _ = self._fetch_window_recursive(
+            rows_fetched, error = self._fetch_window_recursive(
                 api_key,
                 symbol,
                 option_type,
@@ -654,8 +656,10 @@ class EODHDProvider(DataProvider):
                 on_status,
                 date_range,
             )
+            if error:
+                return rows_fetched, error
             # Second half
-            rows_fetched, _ = self._fetch_window_recursive(
+            rows_fetched, error = self._fetch_window_recursive(
                 api_key,
                 symbol,
                 option_type,
@@ -666,6 +670,8 @@ class EODHDProvider(DataProvider):
                 on_status,
                 date_range,
             )
+            if error:
+                return rows_fetched, error
 
         return rows_fetched, None
 
@@ -703,7 +709,7 @@ class EODHDProvider(DataProvider):
             _status(
                 f"  {option_type} window {i}/{total_windows}: {win_from} to {win_to}"
             )
-            rows_fetched, _ = self._fetch_window_recursive(
+            rows_fetched, error = self._fetch_window_recursive(
                 api_key,
                 symbol,
                 option_type,
@@ -714,6 +720,8 @@ class EODHDProvider(DataProvider):
                 on_status,
                 date_range,
             )
+            if error:
+                return rows_fetched, error
 
         # Final 100% update
         if on_progress:
